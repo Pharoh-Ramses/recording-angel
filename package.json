@@ -1,0 +1,26 @@
+{
+  "name": "recording-angel",
+  "private": true,
+  "packageManager": "bun@1.4.5",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "turbo run dev",
+    "demo": "DEMO_MODE=true NEXT_PUBLIC_DEMO_MODE=true NEXT_PUBLIC_API_URL= turbo run dev",
+    "build": "turbo run build",
+    "start": "turbo run start",
+    "typecheck": "turbo run typecheck && tsc",
+    "test": "turbo run test",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0",
+    "@types/node": "^24.0.0",
+    "jsqr": "^1.4.0",
+    "prettier": "^3.7.0",
+    "turbo": "^2.11.14",
+    "typescript": "~5.9.3"
+  }
+}

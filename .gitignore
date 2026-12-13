@@ -1,0 +1,15 @@
+node_modules/
+.next/
+.turbo/
+.vercel/
+.railway/
+.env*
+!.env.example
+*.db
+*.db-*
+*.tsbuildinfo
+next-env.d.ts
+test-results/
+playwright-report/
+.DS_Store
+.audit/

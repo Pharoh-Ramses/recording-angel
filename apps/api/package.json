@@ -1,0 +1,20 @@
+{
+  "name": "@angel/api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun --watch src/index.ts",
+    "start": "bun src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@angel/protocol": "workspace:*",
+    "@clerk/backend": "^3.39.0",
+    "@libsql/client": "^0.18.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "typescript": "^5.9.3"
+  }
+}
