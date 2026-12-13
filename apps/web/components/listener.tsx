@@ -90,8 +90,8 @@ export function Listener({ code }: { code: string }) {
                   ? "Volver al inicio"
                   : "Back home"
                 : es
-                  ? "Mi biblioteca"
-                  : "My library"}
+                  ? "Mis discursos"
+                  : "Dashboard"}
             </a>
           ) : room.session.demo ? (
             es ? (

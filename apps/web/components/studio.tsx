@@ -3,6 +3,7 @@ import { QRCodeSVG } from "qrcode.react";
 import { useEffect, useState, type RefObject } from "react";
 import type { Session } from "@angel/protocol";
 import type { HostApi } from "@/lib/api";
+import { saveRehearsal } from "@/lib/demo-library";
 import { openMicrophone, type Microphone } from "@/lib/microphone";
 import { useRoom } from "@/lib/use-room";
 import { Brand, languages, Modal } from "./common";
@@ -39,6 +40,7 @@ export function Studio({
   const [dialog, setDialog] = useState<"share" | "end" | null>(null);
   const [copied, setCopied] = useState(false);
   const [ended, setEnded] = useState(false);
+  const [savedDemo, setSavedDemo] = useState(false);
   const sessionStatus = room?.session.status ?? session.status;
   const finished = ended || connection === "missing" || sessionStatus === "ended";
   const paused = sessionStatus === "paused" || (!demo && !mic.current);
@@ -77,7 +79,13 @@ export function Studio({
         await mic.current?.stop();
         mic.current = null;
         await api.command(code, operation);
-        if (operation === "end") setEnded(true);
+        if (operation === "end") {
+          setEnded(true);
+          if (demo) {
+            saveRehearsal(session, room?.captions ?? []);
+            setSavedDemo(true);
+          }
+        }
       }
     } catch (err) {
       await mic.current?.stop();
@@ -126,20 +134,24 @@ export function Studio({
           <Check size={36} />
           <h1>{es ? "Sesión finalizada" : "Session ended"}</h1>
           <p>
-            {demo
+            {savedDemo
               ? es
-                ? "Ya no se comparten subtítulos."
-                : "Captions are no longer being shared."
-              : es
-                ? "La transcripción se guardó en tu biblioteca."
-                : "The transcript is in your library."}
+                ? "La demostración se guardó solo en esta pestaña."
+                : "This rehearsal is saved in this tab only."
+              : demo
+                ? es
+                  ? "Ya no se comparten subtítulos."
+                  : "Captions are no longer being shared."
+                : es
+                  ? "La transcripción se guardó en Mis discursos."
+                  : "Your transcript is on your dashboard."}
           </p>
-          {!demo && (
+          {(!demo || savedDemo) && (
             <a className="primary compact library-link" href={`/library/${code}`}>
-              {es ? "Ver transcripción" : "View transcript"} <ArrowRight />
+              {es ? "Ver discurso" : "View talk"} <ArrowRight />
             </a>
           )}
-          <button className={demo ? "primary" : "return"} onClick={onFinish}>
+          <button className="return" onClick={onFinish}>
             {es ? "Volver al inicio" : "Back home"}
           </button>
         </main>

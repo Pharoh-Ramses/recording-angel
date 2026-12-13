@@ -1,12 +1,15 @@
 "use client";
 
 import { SignInButton, UserButton, useAuth } from "@clerk/nextjs";
-import { ArrowLeft, ArrowUpRight, BookOpen, Bookmark, ChevronRight, Mic } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ArrowLeft } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import type { Language, SharedTranscript, Talk, Transcript } from "@angel/protocol";
-import { ApiError, libraryApi, readShared } from "@/lib/api";
+import { ApiError, libraryApi, readShared, type LibraryClient } from "@/lib/api";
+import { demoLibrary } from "@/lib/demo-library";
 import { Brand, LanguageMenu, useLanguage } from "./common";
-import { TalkActions, TalkText } from "./talk";
+import { Dashboard } from "./dashboard";
+import { Article, TalkView } from "./talk";
+import "./archive.css";
 
 type LibraryData = Talk[] | Transcript;
 type Failure = "unavailable" | "offline";
@@ -38,84 +41,47 @@ function Notice({ error, es }: { error?: Failure; es: boolean }) {
   );
 }
 
-function dateLabel(time: number, language: Language) {
-  return new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" }).format(time);
-}
-
-function details(talk: Talk, es: boolean) {
-  const owner = talk.role === "owner";
-  const label = owner ? (es ? "Organizaste" : "Hosted") : es ? "Guardado" : "Saved";
-  if (talk.status === "ended") return label;
-  return label + " · " + (talk.status === "live" ? (es ? "En vivo" : "Live") : es ? "En pausa" : "Paused");
-}
-
-function TalkList({ talks, language }: { talks: Talk[]; language: Language }) {
-  const es = language === "es";
-  return (
-    <>
-      <div className="eyebrow">
-        <BookOpen size={18} />
-        {es ? "Transcripciones" : "Transcripts"}
-      </div>
-      <h1>{es ? "Mi biblioteca" : "My library"}</h1>
-      {talks.length ? (
-        <ul className="talk-list">
-          {talks.map((talk) => (
-            <li key={talk.code}>
-              <a href={`/library/${talk.code}`}>
-                <div className="talk-icon">
-                  {talk.role === "owner" ? <Mic size={21} /> : <Bookmark size={21} />}
-                </div>
-                <span>
-                  <strong>{talk.title}</strong>
-                  <small>
-                    {dateLabel(talk.startedAt, language)} · {details(talk, es)}
-                  </small>
-                </span>
-                <ChevronRight size={20} />
-              </a>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <div className="archive-notice panel">
-          <h2>{es ? "Tu primer discurso" : "Your first talk"}</h2>
-          <p>
-            {es
-              ? "Las reuniones que organices aparecerán aquí. Si estás escuchando, toca Guardar discurso durante la sesión."
-              : "Talks you host appear here automatically. When listening, choose Save talk during a session."}
-          </p>
-          <a className="secondary compact" href="/">
-            {es ? "Ir al inicio" : "Back home"}
-            <ArrowUpRight />
-          </a>
-        </div>
-      )}
-    </>
-  );
-}
-
 export function Library({ code }: { code?: string }) {
-  const { isLoaded, userId } = useAuth();
+  if (process.env.NEXT_PUBLIC_DEMO_MODE === "true") {
+    return <Archive code={code} api={demoLibrary} loaded />;
+  }
+  return <AccountLibrary code={code} />;
+}
+
+function AccountLibrary({ code }: { code?: string }) {
+  const { isLoaded, userId, getToken } = useAuth();
+  const api = useMemo(() => libraryApi(getToken), [getToken]);
+  return <Archive key={userId} code={code} api={userId ? api : undefined} loaded={isLoaded} />;
+}
+
+function Archive({ code, api, loaded }: { code?: string; api?: LibraryClient; loaded: boolean }) {
   const [language, setLanguage] = useLanguage("en");
   const es = language === "es";
+  const demo = api === demoLibrary;
   return (
     <div className="workspace archive">
       <header className="site-header">
         <Brand />
         <nav>
           <LanguageMenu language={language} onChange={setLanguage} />
-          {userId && <UserButton />}
+          {api && !demo && <UserButton />}
         </nav>
       </header>
       <main>
-        {!isLoaded ? (
+        {demo && (
+          <p className="demo-note">
+            {es
+              ? "Demostración · Los cambios solo se guardan en esta pestaña"
+              : "Demo · Changes are saved in this tab only"}
+          </p>
+        )}
+        {!loaded ? (
           <Notice es={es} />
-        ) : userId ? (
-          <MyTalks key={userId} code={code} language={language} />
+        ) : api ? (
+          <MyTalks code={code} language={language} api={api} />
         ) : (
           <div className="archive-notice panel">
-            <h1>{es ? "Mi biblioteca" : "My library"}</h1>
+            <h1>{es ? "Mis discursos" : "My talks"}</h1>
             <p>
               {es
                 ? "Inicia sesión para leer los discursos que organizaste o guardaste."
@@ -131,57 +97,55 @@ export function Library({ code }: { code?: string }) {
   );
 }
 
-function MyTalks({ code, language }: { code?: string; language: Language }) {
-  const { getToken } = useAuth();
+function MyTalks({ code, language, api }: { code?: string; language: Language; api: LibraryClient }) {
   const es = language === "es";
   const [data, setData] = useState<LibraryData>();
+  const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState<Failure>();
   useEffect(() => {
     let stale = false;
-    const api = libraryApi(getToken);
-    const read = code ? api.read(code) : api.list();
-    read
-      .then((result) => {
-        if (!stale) setData(result);
-      })
-      .catch((err) => {
+    let timer: number;
+    async function load() {
+      try {
+        const result = await (code ? api.read(code) : api.list());
+        if (stale) return;
+        setData(result);
+        setError(undefined);
+        const talks = Array.isArray(result) ? result : [result.talk];
+        if (talks.some((talk) => talk.formatting === "pending" || talk.status !== "ended")) {
+          timer = window.setTimeout(load, 4000);
+        }
+      } catch (err) {
         if (!stale) setError(failure(err));
-      });
+      }
+    }
+    void load();
     return () => {
       stale = true;
+      clearTimeout(timer);
     };
-  }, [code, getToken]);
+  }, [code, api, refresh]);
+
   return (
     <>
       {code && (
         <a className="library-back" href="/library">
           <ArrowLeft size={17} />
-          {es ? "Mi biblioteca" : "My library"}
+          {es ? "Mis discursos" : "My talks"}
         </a>
       )}
-      {!data ? (
+      {!data || error ? (
         <Notice es={es} error={error} />
       ) : Array.isArray(data) ? (
-        <TalkList talks={data} language={language} />
+        <Dashboard talks={data} language={language} />
       ) : (
-        <>
-          <div className="talk-heading">
-            <div>
-              <h1>{data.talk.title}</h1>
-              <p>
-                {dateLabel(data.talk.startedAt, language)} · {details(data.talk, es)}
-              </p>
-            </div>
-            <TalkActions transcript={data} es={es} />
-          </div>
-          {data.talk.status !== "ended" && (
-            <a href={`/s/${code}`} className="text-link">
-              {es ? "Seguir la sesión en vivo" : "Follow the live session"}
-              <ArrowUpRight size={17} />
-            </a>
-          )}
-          <TalkText language={language} captions={data.captions} />
-        </>
+        <TalkView
+          transcript={data}
+          language={language}
+          api={api}
+          onSave={setData}
+          onRetry={() => setRefresh((i) => i + 1)}
+        />
       )}
     </>
   );
@@ -220,19 +184,7 @@ export function SharedTalk() {
         <LanguageMenu language={language} onChange={setLanguage} />
       </header>
       <main>
-        {!data ? (
-          <Notice es={es} error={error} />
-        ) : (
-          <>
-            <div className="eyebrow">
-              <BookOpen size={18} />
-              {es ? "Discurso compartido" : "Shared talk"}
-            </div>
-            <h1>{data.talk.title}</h1>
-            <p>{dateLabel(data.talk.startedAt, language)}</p>
-            <TalkText language={language} captions={data.captions} />
-          </>
-        )}
+        {!data ? <Notice es={es} error={error} /> : <Article language={language} transcript={data} />}
       </main>
     </div>
   );
