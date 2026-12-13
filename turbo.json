@@ -1,0 +1,24 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "globalPassThroughEnv": [
+    "API_PORT",
+    "WEB_ORIGIN",
+    "TURSO_DATABASE_URL",
+    "TURSO_AUTH_TOKEN",
+    "GROQ_API_KEY",
+    "CLERK_SECRET_KEY",
+    "PORT"
+  ],
+  "globalEnv": ["DEMO_MODE", "NEXT_STANDALONE", "NEXT_PUBLIC_*"],
+  "tasks": {
+    "build": {
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", ".env*"],
+      "outputs": [".next/**", "!.next/cache/**"]
+    },
+    "typecheck": { "dependsOn": ["^typecheck"] },
+    "test": { "cache": false },
+    "dev": { "cache": false, "persistent": true },
+    "start": { "cache": false, "persistent": true }
+  }
+}

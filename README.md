@@ -1,2 +1,93 @@
-# recording-angel
-# recording-angel
+# Recording Angel
+
+Follow a church meeting in Spanish, English, or both. A host signs in with Clerk, selects the speaker's language, and shares a QR code. Anyone with the link or eight-character code can read the captions without an account.
+
+## Try a rehearsal
+
+Install Bun 1.4.5 and Node.js 22.13 or newer. Run these commands at the repository root.
+
+```sh
+bun install
+bun run demo
+```
+
+1. Open [localhost:3000](http://localhost:3000). Choose **Start a session**, then **Start demo**.
+2. Select **Open listener view** in the host panel. English talks open in Spanish by default.
+3. Choose **Ambos idiomas** to see both languages. Adjust the text size with the plus and minus buttons.
+4. Pause, resume, and end the session in the host tab.
+
+Demo mode uses sample captions in memory. It skips Clerk, rejects microphone uploads, and makes no Groq calls. Anyone who knows a demo code can control that demo. Use it only for rehearsals.
+
+To scan a QR code on a phone, connect both devices to the same trusted Wi-Fi network. Replace the example address with your computer's LAN address. Stop the first demo and run the following command.
+
+```sh
+WEB_ORIGIN=http://192.168.1.20:3000 bun run demo
+```
+
+Open that same address on the host. The QR code uses the address in the host's browser. Both devices need access to ports 3000 and 3001. A localhost link only works on the device that created it.
+
+## Start a live session
+
+1. Get keys for one [Clerk application](https://dashboard.clerk.com/) and a [Groq project](https://console.groq.com/keys). For a private pilot, limit who can sign up to host through Clerk. Listeners stay public.
+2. Create the local files below if they do not exist. Keep existing keys.
+3. Add each value to its file. Use the same Clerk secret in both workspaces. Never prefix a secret with `NEXT_PUBLIC_`.
+
+| File                                         | Values                                                  |
+| -------------------------------------------- | ------------------------------------------------------- |
+| [apps/web/.env.local](apps/web/.env.example) | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` |
+| [apps/api/.env.local](apps/api/.env.example) | `CLERK_SECRET_KEY`, `GROQ_API_KEY`                      |
+
+4. Run `bun run dev` and open [localhost:3000](http://localhost:3000).
+5. Choose **Start a session** and sign in or create an account. Enter the meeting name and choose the speaker's language.
+6. Get the speaker's permission. Select **Go live** and allow microphone access. Place the microphone near the speaker or use the sound system as the default input.
+7. Share the link with the intended audience. Keep the host tab open and the device awake. After a reload in the same tab, choose **Start a session**, then **Return to** and **Resume**.
+8. Select **End session** to close the link and remove the captions from the database. People who already received text can still read it.
+
+## Run for a congregation
+
+Use an HTTPS web origin that phones can reach. The microphone needs a secure browser context or localhost. Run one persistent Bun API process behind HTTPS with WebSocket upgrades enabled. The API orders captions and tracks listeners in that process.
+
+- Set `WEB_ORIGIN` on the API to the web origin, such as `https://captions.example.org`.
+- Set `NEXT_PUBLIC_API_URL` on the web app to the API origin, such as `https://api.example.org`, before building. Use an origin without a path. Configure the web origin in Clerk.
+- Set `TURSO_DATABASE_URL` to a `libsql://` database and set `TURSO_AUTH_TOKEN` on the API. Without a URL, the API creates `apps/api/local.db`. It creates tables on startup.
+- Leave demo mode off. Run `bun run build` and `bun run start`. The default ports are 3000 for Next.js and 3001 for Bun.
+- Rehearse with a bilingual listener in the room. Check names, scripture references, and the delay before using captions in a meeting.
+
+## Deploy on Railway
+
+The pilot uses a dynamic Railway Website named `recording-angel-org` for [recordingangel.org](https://recordingangel.org) and a Bun service named `recording-angel-api`. Use the repository root as the build context for both. Set these variables in Railway before deploying.
+
+| Service | Variables                                                                                                                                                      |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Web     | `RAILWAY_DOCKERFILE_PATH=apps/web/Dockerfile`, `PORT=3000`, `NEXT_PUBLIC_API_URL` with the API origin, `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` |
+| API     | `RAILWAY_DOCKERFILE_PATH=apps/api/Dockerfile`, `PORT=3001`, `WEB_ORIGIN` with the web origin, `CLERK_SECRET_KEY`, `GROQ_API_KEY`                               |
+
+Mount a persistent volume at `/data` on the API. Its container defaults to `TURSO_DATABASE_URL=file:/data/angel.db`. For hosted Turso, omit the volume and set the remote URL and token described above. Keep a single API replica. Schedule API deployments between meetings because they disconnect listeners and interrupt uploads.
+
+Deploy both services from the root. Rebuild the web service whenever a `NEXT_PUBLIC_` variable changes. Check `/health` on the API, open the web domain, sign in as a host and scan a new QR code from another device.
+
+The original `recording-angel` service serves only [the static redirect](deploy/redirect/_redirects) for `www` and older Railway links. Deploy that Website from `deploy/redirect` without environment secrets. The API accepts the canonical origin `https://recordingangel.org`. Keep the two Railway routing records and their ownership TXT records in Spaceship.
+
+The [Railway Free plan](https://docs.railway.com/pricing/free-plan) puts idle services to sleep and stops them when the monthly allowance runs out. Start a rehearsal before the meeting to wake both services. Check the [Groq project limits](https://console.groq.com/settings/limits) separately. For a public rollout, use a production Clerk instance and restrict who can host if you are covering their usage.
+
+## How captions work
+
+The browser splits microphone input at pauses after four seconds, or after ten seconds of continuous speech. It skips silence and sends mono 16 kHz WAV clips to the API. The service uses [Groq Whisper Large V3 Turbo](https://console.groq.com/docs/speech-to-text) for transcription and [GPT-OSS 120B](https://console.groq.com/docs/model/openai/gpt-oss-120b) on Groq for translation. It sends the same pair of captions to every listener. The server's Groq account pays once per clip regardless of the audience size. Processing and network time add to the clip length.
+
+The app sends audio and text to Groq. It does not save audio files. It keeps the last 50 caption pairs in SQLite for reconnects. Sessions expire after 20 minutes without an upload or status change, or after three hours total. The API clears captions on end or expiry and removes ended session records after an hour. If the API is offline, it runs cleanup at the next startup.
+
+The default limits are three active sessions per host, 1,800 clip requests per host per UTC day, and 12,000 across the service. These guards limit request counts. Set a separate budget with your provider.
+
+## Verify changes
+
+```sh
+bun run typecheck
+bun run test
+bun run build
+bunx playwright install chromium
+bun run test:e2e
+```
+
+If Chromium is already installed, skip the download and set `CHROMIUM_PATH` to the executable. Stop other processes on ports 3000 and 3001 before starting the browser tests. The tests start their own demo, decode the QR image, and exercise guest access, reconnection, meeting controls, and microphone cleanup. The API tests use local SQLite, signed test tokens, and local substitutes for Clerk's key service and Groq. They do not use paid services.
+
+To test a running demo, set `DEMO_URL` to its web origin. The browser tests expect both services in demo mode.

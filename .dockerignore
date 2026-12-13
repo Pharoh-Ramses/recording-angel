@@ -1,0 +1,14 @@
+.git
+.audit
+**/.env*
+**/node_modules
+**/*.db*
+**/.next
+**/.turbo
+**/.vercel
+**/.railway
+**/*.tsbuildinfo
+**/next-env.d.ts
+test-results
+playwright-report
+assets

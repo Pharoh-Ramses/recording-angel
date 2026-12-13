@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "runner": "vitest",
+  "outDir": "tests/tear-regressions",
+  "pins": [
+    {
+      "id": "room-lifecycle-pass-vfbcva",
+      "kind": "property",
+      "file": "test/rooms.tear.ts",
+      "token": "tpbt1_VFBCVAEB4Hv9hGecl1cCAAEGAAAAAgECAAIGAAAABgAAAAEAAgCQLpBi",
+      "test": "room-lifecycle"
+    },
+    {
+      "id": "server-races-pass-vfbcva",
+      "kind": "property",
+      "file": "test/races.tear.ts",
+      "token": "tpbt1_VFBCVAEB0uei1dHDZWMBAAMOAAAAAgEDAAcOAFeSrJY"
+    },
+    {
+      "id": "store-expiry-consistency-pass-vfbcva",
+      "kind": "property",
+      "file": "test/store-expiry.tear.ts",
+      "token": "tpbt1_VFBCVAEBAxkeFdZKI4UCAAAHAAAAAAACBwAAAACWzLa_"
+    }
+  ]
+}
