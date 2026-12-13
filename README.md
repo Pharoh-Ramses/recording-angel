@@ -79,9 +79,11 @@ The pilot uses a dynamic Railway Website named `recording-angel-org` for [record
 | Web     | `RAILWAY_DOCKERFILE_PATH=apps/web/Dockerfile`, `PORT=3000`, `NEXT_PUBLIC_API_URL` with the API origin, `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` |
 | API     | `RAILWAY_DOCKERFILE_PATH=apps/api/Dockerfile`, `PORT=3001`, `WEB_ORIGIN` with the web origin, `CLERK_SECRET_KEY`, `GROQ_API_KEY`                               |
 
-Mount a persistent volume at `/data` on the API. Its container defaults to `TURSO_DATABASE_URL=file:/data/angel.db`. For hosted Turso, omit the volume and set the remote URL and token described above. Keep a single API replica. Schedule API deployments between meetings because they disconnect listeners and interrupt uploads.
+Mount a persistent volume at `/data` on the API. Its container defaults to `TURSO_DATABASE_URL=file:/data/angel.db`. For hosted Turso, omit the volume and set the remote URL and token described above. Keep a single API replica. Set `GROK_API_KEY` on the API to enable automatic formatting.
 
-Deploy both services from the root. Rebuild the web service whenever a `NEXT_PUBLIC_` variable changes. Check `/health` on the API, open the web domain, sign in as a host and scan a new QR code from another device.
+Every push to `main`, including a merged pull request, starts [Deploy to Railway](.github/workflows/deploy.yml). Merge between meetings because restarting the API disconnects listeners and interrupts uploads. GitHub Actions runs type checks and tests, deploys the API, checks `/health`, then deploys the web app and checks `/library`. Both services build from the repository root. Rebuild the web service whenever a `NEXT_PUBLIC_` variable changes.
+
+Restrict the GitHub `production` environment to the `main` branch. Store a Railway project token scoped to this project's production environment there as `RAILWAY_TOKEN`. Keep application secrets in Railway. Leave Railway's GitHub autodeploys off to avoid duplicate releases. To retry a failed deployment, rerun the workflow for the latest commit on `main`.
 
 The original `recording-angel` service serves only [the static redirect](deploy/redirect/_redirects) for `www` and older Railway links. Deploy that Website from `deploy/redirect` without environment secrets. The API accepts the canonical origin `https://recordingangel.org`. Keep the two Railway routing records and their ownership TXT records in Spaceship.
 
