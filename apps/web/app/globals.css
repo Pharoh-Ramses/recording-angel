@@ -155,7 +155,7 @@ svg {
   min-height: max(100svh, 640px);
   background:
     linear-gradient(170deg, #fffaf1f2 10%, #fff8ed70 44%, transparent 72%),
-    url("/chapel.webp") center/100% 100% no-repeat;
+    url("/salt-lake-temple.webp") center/100% 100% no-repeat;
   overflow: hidden;
 }
 .site-header {
@@ -366,7 +366,7 @@ input.code::placeholder {
   min-height: 100svh;
   background:
     linear-gradient(#fff8ebea, #fffbf5e3),
-    url("/chapel.webp") center bottom/cover fixed;
+    url("/salt-lake-temple.webp") center bottom/cover fixed;
 }
 .workspace .site-header {
   padding: 20px 5vw;
@@ -660,8 +660,8 @@ footer a {
 @media (max-aspect-ratio: 6/5) {
   .landing {
     background:
-      linear-gradient(#fff9ef 0%, #fff9ef 23%, #fff9ef60 52%, transparent 76%),
-      url("/chapel.webp") 75% 100% / auto 78% no-repeat,
+      linear-gradient(#fff9ef 0%, #fff9ef 37%, #fff9ef60 52%, transparent 76%),
+      url("/salt-lake-temple.webp") 92% 100% / auto max(64%, 63vw) no-repeat,
       #fff9ef;
   }
   .hero {
@@ -709,7 +709,7 @@ footer a {
     min-height: max(100svh, 650px);
     background:
       linear-gradient(#fff9ef 0%, #fff8ed 37%, #fff6e8af 47%, transparent 70%),
-      url("/chapel.webp") 79% 100% / auto 64% no-repeat,
+      url("/salt-lake-temple.webp") 92% 100% / auto 64% no-repeat,
       #fff8ed;
   }
   .hero {
@@ -814,10 +814,11 @@ footer a {
     margin-top: 18px;
   }
   .landing {
-    background-image: linear-gradient(#fff9ef 0%, #fff8ed 41%, transparent 72%), url("/chapel.webp");
+    background-image:
+      linear-gradient(#fff9ef 0%, #fff8ed 45%, transparent 72%), url("/salt-lake-temple.webp");
     background-size:
       auto,
-      auto 60%;
+      auto max(56%, 63vw);
   }
 }
 @media (max-width: 380px) {
