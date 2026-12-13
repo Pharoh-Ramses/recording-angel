@@ -1,0 +1,849 @@
+:root {
+  --ink: #192f49;
+  --blue: #305c87;
+  --muted: #536578;
+  --paper: #fffcf6;
+  --line: #d7dbd9;
+  --serif: "Newsreader Variable", Georgia, serif;
+  font-family: "DM Sans Variable", sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+  font-synthesis: none;
+  -webkit-font-smoothing: antialiased;
+}
+* {
+  box-sizing: border-box;
+}
+body,
+h1,
+h2,
+p {
+  margin: 0;
+}
+button,
+input,
+select {
+  color: inherit;
+  font: inherit;
+}
+button,
+summary,
+a {
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+a {
+  color: inherit;
+  text-decoration: none;
+}
+button,
+summary,
+.secondary,
+.brand,
+.text-link,
+.eyebrow,
+.status,
+.count,
+.meter,
+.panel-title span,
+.controls,
+.sizing {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+button,
+summary {
+  border: 0;
+  background: none;
+  padding: 0;
+  font-weight: 570;
+}
+button,
+.secondary,
+.text-link,
+summary {
+  transition:
+    background-color 0.16s,
+    box-shadow 0.16s,
+    transform 0.16s;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+:focus-visible {
+  outline: 3px solid #b37b2a;
+  outline-offset: 4px;
+}
+svg {
+  flex-shrink: 0;
+  stroke-width: 1.85;
+}
+.primary,
+.secondary,
+.danger {
+  min-height: 57px;
+  border-radius: 100px;
+  padding: 0 28px;
+  font-size: 17px;
+  font-weight: 630;
+  letter-spacing: -0.02em;
+  gap: 11px;
+}
+.primary {
+  background: #203f62;
+  color: white;
+  box-shadow: 0 4px 10px #162b4514;
+}
+.secondary {
+  background: #fffcf4eb;
+  border: 1px solid #1a374c61;
+}
+.danger {
+  background: #963f36;
+  color: #fff;
+}
+.primary svg,
+.secondary svg,
+.danger svg {
+  width: 21px;
+  height: 21px;
+}
+.compact {
+  min-height: 44px;
+  font-size: 15px;
+  padding: 0 19px;
+  gap: 8px;
+}
+.compact svg,
+.icon svg {
+  width: 18px;
+  height: 18px;
+}
+.icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+}
+@media (hover: hover) {
+  .primary:hover:enabled {
+    background: #142f4f;
+    transform: translateY(-2px);
+  }
+  .secondary:hover:not(:disabled) {
+    background: #fff;
+    transform: translateY(-2px);
+  }
+  .danger:hover:enabled {
+    background: #7a2920;
+  }
+  .icon:hover:enabled,
+  .language button:hover,
+  .language summary:hover,
+  .help:hover {
+    background: #294b7110;
+  }
+  .text-link:hover,
+  .return:hover,
+  footer a:hover {
+    text-decoration: underline;
+  }
+}
+.landing {
+  min-height: max(100svh, 640px);
+  background:
+    linear-gradient(170deg, #fffaf1f2 10%, #fff8ed70 44%, transparent 72%),
+    url("/chapel.webp") center/100% 100% no-repeat;
+  overflow: hidden;
+}
+.site-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: clamp(22px, 3.6vh, 44px) 6.25vw;
+}
+.brand {
+  font: 585 28px/1 var(--serif);
+  letter-spacing: -0.044em;
+  white-space: nowrap;
+}
+.brand img {
+  margin: -11px 0 -6px;
+}
+nav {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  font-size: 15px;
+}
+.help,
+.language summary {
+  border-radius: 24px;
+  padding: 11px 12px;
+  gap: 8px;
+}
+nav .language::before {
+  content: "";
+  height: 18px;
+  width: 1px;
+  background: #1e314d38;
+  position: absolute;
+  top: 13px;
+  left: -11px;
+}
+.language {
+  position: relative;
+  font-size: 15px;
+}
+summary {
+  list-style: none;
+}
+summary::-webkit-details-marker {
+  display: none;
+}
+.language > div {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 3;
+  padding: 5px;
+  background: var(--paper);
+  box-shadow: 0 8px 28px #182b4421;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  min-width: 155px;
+}
+.language button {
+  width: 100%;
+  padding: 11px;
+  justify-content: space-between;
+  border-radius: 9px;
+}
+.hero {
+  margin: clamp(44px, 9.4svh, 145px) 0 0 9vw;
+  width: 54%;
+  padding-bottom: 115px;
+}
+.eyebrow,
+.status {
+  text-transform: uppercase;
+  letter-spacing: 0.17em;
+  font-size: 12px;
+  font-weight: 760;
+  color: var(--blue);
+}
+.eyebrow {
+  gap: 14px;
+}
+.hero h1 {
+  font: 475 clamp(61px, min(6.65vw, 11.25svh), 128px)/1.02 var(--serif);
+  letter-spacing: -0.047em;
+  margin: clamp(20px, 3svh, 34px) 0 clamp(14px, 2svh, 23px);
+}
+.hero em {
+  font-weight: 440;
+  color: var(--blue);
+}
+.hero p {
+  color: #34485e;
+  font-size: clamp(18px, 1.56vw, 25px);
+  max-width: 22.5em;
+  line-height: 1.5;
+  letter-spacing: -0.012em;
+  text-wrap: pretty;
+}
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  margin-top: clamp(24px, 4.3svh, 45px);
+}
+dialog {
+  padding: 0;
+  border: none;
+  border-radius: 26px;
+  color: inherit;
+  background: var(--paper);
+  width: min(calc(100% - 32px), 454px);
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  box-shadow: 0 24px 100px #0f1f3640;
+}
+dialog::backdrop {
+  background: #0f203666;
+  backdrop-filter: blur(5px);
+}
+.sheet {
+  padding: 38px 36px 34px;
+}
+.close {
+  position: absolute;
+  top: 17px;
+  right: 16px;
+}
+.sheet h2,
+.center h1 {
+  font: 535 37px/1.1 var(--serif);
+  letter-spacing: -0.04em;
+}
+.sheet h2 {
+  margin: 0 22px 24px 0;
+}
+.sheet p,
+.center p,
+.hint {
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.guide {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 21px 14px;
+}
+.guide p {
+  font-size: 15px;
+  margin-top: 4px;
+}
+.guide svg {
+  color: var(--blue);
+  width: 21px;
+}
+label {
+  display: block;
+  font-weight: 620;
+  font-size: 15px;
+}
+label + label {
+  margin-top: 20px;
+}
+input,
+select {
+  display: block;
+  width: 100%;
+  border: 1px solid #c6cece;
+  border-radius: 12px;
+  background: white;
+  font-size: 16px;
+  font-weight: 450;
+  padding: 13px;
+  margin-top: 8px;
+}
+input.code {
+  font-size: 24px;
+  letter-spacing: 0.16em;
+  text-align: center;
+  font-weight: 590;
+}
+input.code::placeholder {
+  color: #8b96a3;
+}
+.hint,
+.sheet .hint {
+  font-size: 14px;
+  margin-top: 16px;
+}
+.full {
+  width: 100%;
+  margin-top: 24px;
+}
+.return {
+  display: flex;
+  margin: 17px auto 0;
+  color: var(--blue);
+}
+[role="alert"] {
+  font-size: 15px;
+  color: #8f342c;
+  background: #fff0e6;
+  padding: 12px 15px;
+  border-radius: 10px;
+  margin: 16px 0 0;
+}
+.workspace {
+  min-height: 100svh;
+  background:
+    linear-gradient(#fff8ebea, #fffbf5e3),
+    url("/chapel.webp") center bottom/cover fixed;
+}
+.workspace .site-header {
+  padding: 20px 5vw;
+  border-bottom: 1px solid #93785423;
+}
+.studio {
+  max-width: 1160px;
+  width: 90%;
+  margin: auto;
+  padding: clamp(28px, 6vh, 64px) 0;
+}
+.studio-head,
+.panel-title,
+.reader-controls {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 20px;
+}
+.studio-head h1,
+.reader-head h1 {
+  font: 520 clamp(34px, 4.2vw, 53px)/1.05 var(--serif);
+  letter-spacing: -0.045em;
+  margin: 12px 0 0;
+  overflow-wrap: anywhere;
+}
+.count,
+.meter,
+.panel-title,
+.text-link,
+.expand {
+  font-size: 15px;
+  font-weight: 590;
+}
+.meter {
+  gap: 5px;
+  margin-right: 5px;
+}
+.meter meter {
+  width: 55px;
+}
+.controls {
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+.status {
+  color: #22725b;
+  gap: 7px;
+  font-size: 11px;
+}
+.status::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.status[data-status="paused"],
+.status[data-status="waiting"] {
+  color: #8b5e14;
+}
+.status[data-status="ended"] {
+  color: var(--muted);
+}
+.studio-panels {
+  display: grid;
+  grid-template-columns: 1fr 2fr;
+  gap: 24px;
+  margin-top: 26px;
+}
+.panel {
+  border-radius: 22px;
+  border: 1px solid #deddd5;
+  background: var(--paper);
+  box-shadow: 0 8px 30px #72522809;
+}
+.share {
+  text-align: center;
+  padding: 30px 26px;
+}
+.share-code {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  margin-top: 17px;
+  gap: 14px;
+}
+.share-code svg {
+  max-width: 100%;
+  height: auto;
+  border-radius: 12px;
+}
+.share-code strong {
+  font-size: 25px;
+  letter-spacing: 0.11em;
+  user-select: all;
+}
+.text-link {
+  color: var(--blue);
+  margin-top: 20px;
+  gap: 6px;
+}
+.expand {
+  font-size: 18px;
+  letter-spacing: -0.025em;
+}
+.wide {
+  width: min(80vh, 90vw);
+  text-align: center;
+}
+.wide svg:not(.close svg) {
+  width: min(55vh, 100%);
+}
+.wide .share-code strong {
+  font-size: clamp(25px, 4vw, 50px);
+}
+.preview,
+.reader-panel,
+.reader {
+  display: flex;
+  flex-direction: column;
+}
+.preview {
+  min-height: 420px;
+}
+.panel-title {
+  border-bottom: 1px solid var(--line);
+  padding: 22px 30px;
+}
+.panel-title small {
+  color: var(--muted);
+  font-weight: 500;
+}
+.feed {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+.captions {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  padding: 26px 32px;
+  line-height: 1.47;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+.captions:focus-visible {
+  outline-offset: -4px;
+}
+.phrase + .phrase {
+  margin-top: 1em;
+}
+.phrase p + p {
+  margin-top: 0.22em;
+  font-size: 0.78em;
+  color: var(--muted);
+}
+.waiting {
+  font-size: 17px;
+  text-align: center;
+  color: var(--muted);
+  margin: 12vh 0 0;
+}
+.waiting svg {
+  display: block;
+  margin: 0 auto 16px;
+}
+.jump {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.jump.primary:hover:enabled {
+  transform: translateX(-50%);
+}
+.center {
+  text-align: center;
+  max-width: 490px;
+  width: 92%;
+  margin: 10vh auto 0;
+  padding: 48px 30px;
+}
+.center p {
+  margin-top: 12px;
+}
+.center .primary,
+.center .secondary {
+  margin-top: 26px;
+}
+.reader {
+  height: 100dvh;
+  min-height: 420px;
+  background: var(--paper);
+}
+.reader-panel {
+  flex: 1;
+  min-height: 0;
+  width: min(100%, 840px);
+  margin: 0 auto;
+}
+.reader-head {
+  padding: 28px 28px 12px;
+}
+.reader-head h1 {
+  font-size: clamp(30px, 4vw, 42px);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.reader-controls {
+  padding: 0 22px 12px 28px;
+  border-bottom: 1px solid var(--line);
+  font-size: 15px;
+}
+.sizing {
+  gap: 3px;
+  font-size: 20px;
+}
+.toggle {
+  font-size: 15px;
+  padding: 10px 0;
+  gap: 8px;
+}
+.toggle span {
+  display: grid;
+  place-items: center;
+  border: 1px solid #8a9ba6;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+}
+.toggle[aria-pressed="true"] span {
+  background: var(--blue);
+  color: white;
+  border-color: var(--blue);
+}
+.reader .captions {
+  padding-inline: 28px;
+}
+footer {
+  font-size: 13px;
+  text-align: center;
+  color: var(--muted);
+  padding: 16px 8px max(16px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line);
+}
+footer a {
+  font-weight: 620;
+}
+@media (min-aspect-ratio: 2/1) {
+  .landing {
+    background-size:
+      cover,
+      100% auto;
+    background-position:
+      center,
+      center 58%;
+  }
+  .hero {
+    margin-top: 4svh;
+  }
+}
+@media (max-width: 1020px) {
+  .hero {
+    margin-left: 6vw;
+    width: 61%;
+  }
+  .hero p {
+    max-width: 21em;
+  }
+  .actions {
+    gap: 10px;
+  }
+  .actions button {
+    font-size: 16px;
+    padding: 0 22px;
+    min-height: 54px;
+  }
+  .studio-panels {
+    grid-template-columns: 300px 1fr;
+  }
+  .studio-head {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+@media (max-aspect-ratio: 6/5) {
+  .landing {
+    background:
+      linear-gradient(#fff9ef 0%, #fff9ef 23%, #fff9ef60 52%, transparent 76%),
+      url("/chapel.webp") 75% 100% / auto 78% no-repeat,
+      #fff9ef;
+  }
+  .hero {
+    margin-top: 7svh;
+  }
+}
+@media (max-width: 760px) {
+  .site-header,
+  .workspace .site-header {
+    padding: 20px 5vw;
+  }
+  .brand {
+    font-size: 23px;
+    gap: 6px;
+  }
+  .brand img {
+    width: 46px;
+    height: auto;
+    margin: -8px 0 -5px;
+  }
+  .help span,
+  nav .language::before {
+    display: none;
+  }
+  .help {
+    padding: 9px;
+  }
+  nav {
+    gap: 2px;
+  }
+  nav .compact {
+    padding: 0 10px;
+    min-height: 37px;
+    font-size: 14px;
+  }
+  .language summary {
+    font-size: 14px;
+    padding: 9px 4px;
+    gap: 5px;
+  }
+  .language summary svg {
+    width: 16px;
+  }
+  .landing {
+    min-height: max(100svh, 650px);
+    background:
+      linear-gradient(#fff9ef 0%, #fff8ed 37%, #fff6e8af 47%, transparent 70%),
+      url("/chapel.webp") 79% 100% / auto 64% no-repeat,
+      #fff8ed;
+  }
+  .hero {
+    margin: clamp(32px, 6svh, 62px) auto 0;
+    text-align: center;
+    width: 94%;
+  }
+  .hero h1 {
+    font-size: clamp(43px, 12vw, 70px);
+    margin: 19px 0 12px;
+    line-height: 1.04;
+  }
+  .hero p {
+    font-size: 17px;
+    line-height: 1.45;
+    padding: 0 7px;
+    margin: auto;
+  }
+  .eyebrow {
+    font-size: 10px;
+    gap: 10px;
+  }
+  .eyebrow svg {
+    width: 32px;
+  }
+  .actions {
+    justify-content: center;
+    margin-top: 23px;
+  }
+  .actions button {
+    font-size: 15px;
+    padding: 0 18px;
+    gap: 7px;
+    min-height: 50px;
+  }
+  .actions svg {
+    width: 18px;
+  }
+  .studio-panels {
+    grid-template-columns: 1fr;
+    gap: 18px;
+  }
+  .studio {
+    max-width: 540px;
+  }
+  .share {
+    padding: 22px 28px;
+  }
+  .share-code svg {
+    width: 210px;
+  }
+  .preview {
+    min-height: 390px;
+  }
+  .panel-title {
+    padding: 20px;
+  }
+  .panel-title span {
+    gap: 5px;
+  }
+  .reader-head {
+    padding: 22px 20px 7px;
+  }
+  .reader-controls {
+    padding: 0 12px 10px 20px;
+    gap: 6px;
+  }
+  .reader .captions,
+  .captions {
+    padding: 18px 20px;
+  }
+  .sheet {
+    padding: 34px 24px 28px;
+  }
+  .sheet h2 {
+    font-size: 33px;
+  }
+  .count {
+    font-size: 14px;
+    gap: 5px;
+  }
+  .controls {
+    justify-content: flex-start;
+  }
+}
+@media (max-width: 520px) {
+  nav:has(.compact) .language summary,
+  nav:has(.cl-userButton-root) .language summary {
+    font-size: 0;
+    gap: 1px;
+  }
+  .landing:lang(es) .actions button {
+    padding: 0 12px;
+    font-size: 14px;
+  }
+  .landing:lang(es) .hero h1 {
+    font-size: 11.5vw;
+  }
+}
+@media (max-height: 740px) and (max-width: 760px) {
+  .hero {
+    margin-top: 18px;
+  }
+  .landing {
+    background-image: linear-gradient(#fff9ef 0%, #fff8ed 41%, transparent 72%), url("/chapel.webp");
+    background-size:
+      auto,
+      auto 60%;
+  }
+}
+@media (max-width: 380px) {
+  .brand {
+    font-size: 20px;
+  }
+  .brand img {
+    width: 38px;
+  }
+  .actions button,
+  .landing:lang(es) .actions button {
+    padding: 0 11px;
+    font-size: 13px;
+  }
+  .hero p {
+    font-size: 16px;
+  }
+  .actions {
+    gap: 7px;
+  }
+  .panel-title small {
+    max-width: 80px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}
