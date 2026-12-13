@@ -11,6 +11,8 @@ export function useRoom(code: string, host = false) {
   );
 
   useEffect(() => {
+    setRoom(undefined);
+    setConnection("connecting");
     if (!sessionCode.safeParse(code).success) {
       setConnection("missing");
       return;

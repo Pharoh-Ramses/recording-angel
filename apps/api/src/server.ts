@@ -80,21 +80,24 @@ export async function startApi(options: { port: number; webOrigin: string; mode:
                 throw new HttpError(404, "Talk is unavailable to save.");
               }
             } else if (action === "share") {
-              await rooms.expireIfNeeded(talkCode);
               const token =
                 request.method === "POST"
                   ? Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url")
                   : null;
-              const share = await store.setShare(talkCode, userId, token);
+              const share = await rooms.withRoom(talkCode, () =>
+                store.setShare(talkCode, userId, token, now()),
+              );
               if (!share) throw new HttpError(404, "Ended talk not found.");
               if (token) return Response.json({ token: share.share_token }, { headers });
             } else if (request.method === "DELETE") {
-              await rooms.expireIfNeeded(talkCode);
-              const result = await store.deleteTalk(talkCode, userId);
+              const result = await rooms.withRoom(
+                talkCode,
+                () => store.deleteTalk(talkCode, userId, now()),
+                (outcome) => outcome === "deleted",
+              );
               if (!result) {
                 throw new HttpError(404, "Talk not found or unavailable to delete.");
               }
-              if (result === "deleted") rooms.forgetEnded(talkCode);
             } else {
               const talk = await store.talk(talkCode, userId, now());
               if (!talk) throw new HttpError(404, "Talk not found.");

@@ -137,13 +137,21 @@ export async function createRooms(mode: Mode, now: () => number) {
   sweep.unref();
 
   return {
-    forgetEnded(code: string) {
-      if (rooms.get(code)?.session.status === "ended") rooms.delete(code);
-    },
-
-    async expireIfNeeded(code: string) {
+    async withRoom<T>(
+      code: string,
+      operation: () => Promise<T>,
+      forget?: (result: T) => boolean,
+    ): Promise<T> {
       const room = rooms.get(code);
-      if (room && room.session.status !== "ended" && now() >= room.expiresAt) await expire(room);
+      if (!room) return operation();
+      return queue(room, "mutations", async () => {
+        if (room.session.status !== "ended" && now() >= room.expiresAt) {
+          await setStatus(room, "ended");
+        }
+        const result = await operation();
+        if (forget?.(result) && room.session.status === "ended") rooms.delete(code);
+        return result;
+      });
     },
 
     async create(input: Pick<Session, "source" | "title">, ownerId: string) {

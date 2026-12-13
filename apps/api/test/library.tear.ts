@@ -19,8 +19,8 @@ const library = host<Store, Action, null, Snapshot>({
     return store;
   },
   async act(store, { op }) {
-    if (op === "share" || op === "revoke") await store.setShare(code, "host", op === "share" ? token : null);
-    else await store.deleteTalk(code, op === "remove" ? "reader" : "host");
+    if (op === "share" || op === "revoke") await store.setShare(code, "host", op === "share" ? token : null, 4);
+    else await store.deleteTalk(code, op === "remove" ? "reader" : "host", 4);
     return null;
   },
   async observe(store) {

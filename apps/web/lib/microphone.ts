@@ -10,15 +10,16 @@ export async function openMicrophone(
   let queued = 0;
   let pending = Promise.resolve();
   let failed = false;
+  let capture: Awaited<ReturnType<typeof startCapture>> | undefined;
 
   function fail(message: string) {
     if (failed) return;
     failed = true;
-    void capture.stop();
+    void capture?.stop();
     onError(message);
   }
 
-  const capture = await startCapture({
+  capture = await startCapture({
     onLevel,
     onError: fail,
     onChunk(wav) {
@@ -39,6 +40,7 @@ export async function openMicrophone(
         });
     },
   });
+  if (failed) void capture.stop();
 
   return {
     connect(code: string) {

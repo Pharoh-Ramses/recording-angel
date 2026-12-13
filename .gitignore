@@ -11,5 +11,6 @@ node_modules/
 next-env.d.ts
 test-results/
 playwright-report/
+.tear-failures/
 .DS_Store
 .audit/

@@ -30,21 +30,29 @@ function SaveButton({ code, es }: SaveProps) {
     }
     let ignore = false;
     const api = libraryApi(getToken);
-    const requested = new URLSearchParams(location.search).has("save") && sessionStorage.getItem(intent);
-    if (requested) {
+    const requested = Boolean(
+      new URLSearchParams(location.search).has("save") && sessionStorage.getItem(intent),
+    );
+    if (requested) setState("saving");
+    const clearIntent = () => {
       sessionStorage.removeItem(intent);
       history.replaceState(null, "", location.pathname);
-      setState("saving");
-    }
+    };
     const result = requested
       ? api.save(code).then(() => true)
       : api.list().then((talks) => talks.some((t) => t.code === code));
     result
       .then((saved) => {
-        if (!ignore && saved) setState("saved");
+        if (ignore) return;
+        if (requested) clearIntent();
+        if (saved) setState("saved");
       })
       .catch((error) => {
-        if (!ignore && requested) setState(saveFailure(error));
+        if (ignore) return;
+        if (requested) {
+          clearIntent();
+          setState(saveFailure(error));
+        }
       });
     return () => {
       ignore = true;

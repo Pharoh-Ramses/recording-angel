@@ -5,7 +5,7 @@ import { ArrowRight, BookOpen, CircleHelp, Mic, QrCode, Radio, Users } from "luc
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { sessionCode, type Session, type Language } from "@angel/protocol";
-import { hostApi, type GetToken } from "@/lib/api";
+import { ApiError, hostApi, type GetToken } from "@/lib/api";
 import { openMicrophone, type Microphone } from "@/lib/microphone";
 import { Brand, languages, LanguageMenu, Modal, useLanguage } from "./common";
 import { Studio } from "./studio";
@@ -85,6 +85,10 @@ export function Home(access: Access) {
     } catch (err) {
       await mic.current?.stop();
       mic.current = null;
+      if (resume && err instanceof ApiError && [404, 409].includes(err.status)) {
+        sessionStorage.removeItem(key);
+        setResumeCode("");
+      }
       setError(err instanceof Error ? err.message : "Unable to start this session.");
     } finally {
       setBusy(false);

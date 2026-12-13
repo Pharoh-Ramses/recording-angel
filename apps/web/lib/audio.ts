@@ -43,14 +43,24 @@ export function createSegmenter(rate: number, emit: (samples: Float32Array<Array
   }
 
   function push(frame: Float32Array) {
-    const rms = Math.sqrt(frame.reduce((sum, x) => sum + x * x, 0) / frame.length);
-    if (length + frame.length > buffer.length) flush();
-    buffer.set(frame, length);
-    length += frame.length;
-    if (rms >= 0.008) lastVoice = length;
-    if (!lastVoice) keepTail();
-    else if (length === buffer.length || (length >= 4 * rate && length - lastVoice >= 0.36 * rate)) {
-      flush();
+    if (!frame.length) return 0;
+    const energy = frame.reduce((sum, x) => sum + (Number.isFinite(x) ? x * x : 0), 0);
+    const rms = Math.sqrt(energy / frame.length);
+    let offset = 0;
+    while (offset < frame.length) {
+      if (length + (frame.length - offset) > buffer.length && length > preRoll) flush();
+      const chunk = frame.subarray(offset, offset + Math.min(buffer.length - length, frame.length - offset));
+      buffer.set(chunk, length);
+      length += chunk.length;
+      offset += chunk.length;
+      if (rms >= 0.008) lastVoice = length;
+      if (!lastVoice) keepTail();
+      else if (
+        length === buffer.length ||
+        (offset === frame.length && length >= 4 * rate && length - lastVoice >= 0.36 * rate)
+      ) {
+        flush();
+      }
     }
     return Math.min(1, Math.sqrt(rms * 5));
   }

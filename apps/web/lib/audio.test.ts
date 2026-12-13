@@ -47,3 +47,18 @@ test("cap speech at ten seconds and keep its tail across the cut, flushing once"
   expect(chunks[1]?.[0]).toBe(0.5);
   expect(chunks[1]?.at(-1)).toBe(-0.5);
 });
+
+test("handle empty frames and oversized frames without NaN levels or buffer overflows", () => {
+  const chunks: Float32Array[] = [];
+  const recorder = createSegmenter(100, (samples) => chunks.push(samples));
+  expect(recorder.push(new Float32Array(0))).toBe(0);
+  const level = recorder.push(new Float32Array(1200).fill(0.5));
+  expect(Number.isFinite(level)).toBe(true);
+  expect(level).toBeGreaterThan(0);
+  recorder.flush();
+  expect(chunks.length).toBeGreaterThanOrEqual(2);
+  for (const chunk of chunks) {
+    expect(chunk.length).toBeGreaterThan(0);
+    expect(chunk.length).toBeLessThanOrEqual(1000);
+  }
+});

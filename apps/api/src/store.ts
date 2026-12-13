@@ -220,18 +220,18 @@ export async function openStore(db: Client, now: number) {
       return Boolean(result!.rows.length);
     },
 
-    async deleteTalk(code: string, userId: string) {
+    async deleteTalk(code: string, userId: string, now: number) {
       const ownedEnded = `code IN (
         SELECT s.code FROM sessions s JOIN recordings r USING (code)
-        WHERE s.code = ? AND s.owner_id = ? AND s.status = 'ended'
+        WHERE s.code = ? AND s.owner_id = ? AND (s.status = 'ended' OR s.expires_at <= ?)
       )`;
-      const args = [code, userId];
+      const ownerArgs = [code, userId, now];
       const [reader, , , owner] = await db.batch(
         [
-          ["DELETE FROM recording_readers WHERE code = ? AND reader_id = ?", args],
-          [`DELETE FROM recording_readers WHERE ${ownedEnded}`, args],
-          [`DELETE FROM captions WHERE ${ownedEnded}`, args],
-          [`DELETE FROM sessions WHERE ${ownedEnded}`, args],
+          ["DELETE FROM recording_readers WHERE code = ? AND reader_id = ?", [code, userId]],
+          [`DELETE FROM recording_readers WHERE ${ownedEnded}`, ownerArgs],
+          [`DELETE FROM captions WHERE ${ownedEnded}`, ownerArgs],
+          [`DELETE FROM sessions WHERE ${ownedEnded}`, ownerArgs],
           [
             "DELETE FROM recordings WHERE code = ? AND NOT EXISTS (SELECT 1 FROM sessions WHERE code = ?)",
             [code, code],
@@ -244,14 +244,23 @@ export async function openStore(db: Client, now: number) {
       return null;
     },
 
-    async setShare(code: string, userId: string, token: string | null) {
-      const result = await db.execute({
-        sql: `UPDATE recordings SET share_token = ${token === null ? "NULL" : "COALESCE(share_token, ?)"}
-          WHERE code IN (SELECT code FROM sessions WHERE code = ? AND owner_id = ? AND status = 'ended')
-          RETURNING share_token`,
-        args: token === null ? [code, userId] : [token, code, userId],
-      });
-      return result.rows[0];
+    async setShare(code: string, userId: string, token: string | null, now: number) {
+      const [, result] = await db.batch(
+        [
+          [
+            "UPDATE sessions SET status = 'ended' WHERE code = ? AND owner_id = ? AND status <> 'ended' AND expires_at <= ?",
+            [code, userId, now],
+          ],
+          [
+            `UPDATE recordings SET share_token = ${token === null ? "NULL" : "COALESCE(share_token, ?)"}
+              WHERE code IN (SELECT code FROM sessions WHERE code = ? AND owner_id = ? AND (status = 'ended' OR expires_at <= ?))
+              RETURNING share_token`,
+            token === null ? [code, userId, now] : [token, code, userId, now],
+          ],
+        ],
+        "write",
+      );
+      return result!.rows[0];
     },
 
     async sharedTalk(token: string) {
