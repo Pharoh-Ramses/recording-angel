@@ -59,4 +59,4 @@ jobs:
           deploy_service recording-angel-api
           check_url https://recording-angel-api-production.up.railway.app/health | jq -e '.ok == true'
           deploy_service recording-angel-org
-          check_url https://recordingangel.org/library > /dev/null
+          check_url https://recordingangel.org/library | grep -F 'class="workspace archive"' > /dev/null
