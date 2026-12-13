@@ -2,12 +2,13 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { session, event, type SessionEvent } from "@angel/protocol";
+import { session, event, transcript, type Caption, type Post, type SessionEvent } from "@angel/protocol";
 import { createClient } from "@libsql/client";
 import { groqProvider } from "../src/audio";
 import { clerkOwnerVerifier } from "../src/index";
 import { startApi } from "../src/server";
 import { openStore } from "../src/store";
+import type { PostFormatter } from "../src/posts";
 
 const WEB_ORIGIN = "http://localhost:3000";
 const cleanup: (() => Promise<void>)[] = [];
@@ -23,10 +24,11 @@ test("demo viewers receive captions, accurate counts, and pause, resume, and end
   await error(await create(url), 401);
   await error(await create(url, "demo", "fr"), 400);
 
-  const room = session.parse(await (await create(url, "demo")).json());
+  const room = session.parse(await (await create(url, "demo", "en", true, true)).json());
   expect(room).toMatchObject({ title: "Sunday meeting", status: "live", demo: true });
   await error(await library(url, "/talks", "GET", "demo"), 401);
   await error(await library(url, `/talks/${room.code}/save`, "POST", "demo"), 401);
+  await error(await edit(url, room.code, "demo", { revision: 0, post: BLOG_POST }), 401);
   await error(await library(url, `/shared/${"x".repeat(43)}`), 404);
   expect(room.code).toMatch(/^[A-HJ-NP-Z2-9]{8}$/);
   const host = connect(url, room.code, true);
@@ -381,6 +383,310 @@ test("pre-feature meetings retain public behavior and age out without entering t
   }
 });
 
+const BLOG_POST: Post = {
+  en: { title: "Serving our neighbors", summary: "Small acts of service.", body: "Visit a neighbor." },
+  es: {
+    title: "Servir a nuestros vecinos",
+    summary: "Pequeños actos de servicio.",
+    body: "Visita a un vecino.",
+  },
+};
+
+test("opted-in talks format the full recording and publish owner edits to existing shares", async () => {
+  const fixture = await liveFixture();
+  const { owner, other } = fixture;
+  const generation = deferredPost();
+  const inputs: { source: string; captions: Caption[] }[] = [];
+  const api = await fixture.start(Date.now, (source, captions) => {
+    inputs.push({ source, captions });
+    return generation.promise;
+  });
+  const url = api.server.url;
+  const { code } = session.parse(await (await create(url, owner, "es", true, true)).json());
+  const path = `/talks/${code}`;
+  expect((await library(url, `${path}/save`, "POST", other)).status).toBe(204);
+  for (let id = 4; id <= 55; id++) {
+    expect((await post(url, code, "audio", owner, wav(id))).status).toBe(204);
+  }
+  expect(inputs).toEqual([]);
+  await error(await edit(url, code, owner, { revision: 0, post: BLOG_POST }), 409);
+  expect((await post(url, code, "end", owner)).status).toBe(200);
+  await until(() => inputs.length > 0);
+  expect(inputs).toEqual([
+    {
+      source: "es",
+      captions: Array.from({ length: 52 }, (_, index) => ({
+        id: index + 1,
+        en: `Stake message ${index + 4}.`,
+        es: `Mensaje ${index + 4} de la estaca.`,
+      })),
+    },
+  ]);
+  expect(await readTalk(url, code, other)).toMatchObject({
+    talk: { title: "Sunday meeting", formatting: "pending" },
+    captions: inputs[0]!.captions,
+  });
+  const { token } = await (await library(url, `${path}/share`, "POST", owner)).json();
+  expect(await (await library(url, `/shared/${token}`)).json()).toMatchObject({
+    captions: inputs[0]!.captions,
+  });
+
+  generation.resolve(BLOG_POST);
+  const published = await waitForTalk(url, code, owner, (talk) => Boolean(talk.post));
+  const preview = {
+    en: { title: BLOG_POST.en.title, summary: BLOG_POST.en.summary },
+    es: { title: BLOG_POST.es.title, summary: BLOG_POST.es.summary },
+  };
+  expect(published).toMatchObject({
+    post: BLOG_POST,
+    revision: 1,
+    captions: inputs[0]!.captions,
+    shareToken: token,
+  });
+  expect(published.talk).toEqual({
+    title: "Sunday meeting",
+    source: "es",
+    startedAt: expect.any(Number),
+    code,
+    status: "ended",
+    role: "owner",
+    preview,
+  });
+  expect(await (await library(url, "/talks", "GET", other)).json()).toEqual([
+    { ...published.talk, role: "reader" },
+  ]);
+  expect(await readTalk(url, code, other)).toMatchObject({ post: BLOG_POST, captions: [], shareToken: null });
+
+  const revision = published.revision;
+  const replacement = { ...BLOG_POST, en: { title: "  A visit  ", summary: "   ", body: "  Call first.  " } };
+  await error(await edit(url, code, undefined, { revision, post: replacement }), 401);
+  await error(await edit(url, code, token, { revision, post: replacement }), 401);
+  await error(await edit(url, code, other, { revision, post: replacement }), 404);
+  await error(await edit(url, code, owner, { revision: "1", post: replacement }), 400);
+  await error(await edit(url, code, owner, { revision, post: { en: replacement.en } }), 400);
+  await error(await edit(url, code, owner, { revision, post: replacement }, "text/plain"), 415);
+  await error(await edit(url, code, owner, { revision, post: "x".repeat(6_010_001) }), 413);
+
+  const responses = await Promise.all([
+    edit(url, code, owner, { revision, post: replacement }),
+    edit(url, code, owner, { revision, post: replacement }),
+  ]);
+  expect(responses.map(({ status }) => status).sort()).toEqual([200, 409]);
+  const edited = transcript.parse(await responses.find(({ ok }) => ok)!.json());
+  expect(edited).toMatchObject({
+    post: { ...BLOG_POST, en: { title: "A visit", summary: "", body: "Call first." } },
+    revision: 2,
+    talk: { title: "Sunday meeting", preview: { ...preview, en: { title: "A visit", summary: "" } } },
+  });
+  expect(await (await library(url, `/shared/${token}`)).json()).toEqual({
+    talk: { title: "Sunday meeting", source: "es", startedAt: published.talk.startedAt },
+    captions: [],
+    post: edited.post,
+  });
+  expect(await readTalk(url, code, other)).toMatchObject({
+    post: edited.post,
+    captions: [],
+    shareToken: null,
+  });
+  expect((await post(url, code, "end", owner)).status).toBe(200);
+  expect(inputs).toHaveLength(1);
+}, 10_000);
+
+test("only configured opt-ins with captions format, and a failure preserves the recording", async () => {
+  const fixture = await liveFixture();
+  const { owner } = fixture;
+  const unconfigured = await fixture.start();
+  const previous = await recordedTalk(unconfigured.server.url, owner, 4);
+  expect((await post(unconfigured.server.url, previous, "end", owner)).status).toBe(200);
+  await unconfigured.stop();
+
+  const inputs: string[] = [];
+  const api = await fixture.start(Date.now, async (_source, captions) => {
+    inputs.push(captions[0]!.en);
+    throw new Error("Provider failed");
+  });
+  const url = api.server.url;
+  const ordinary = await recordedTalk(url, owner, 5, false);
+  expect((await post(url, ordinary, "end", owner)).status).toBe(200);
+  const empty = session.parse(await (await create(url, owner, "en", true, true)).json()).code;
+  expect((await post(url, empty, "end", owner)).status).toBe(200);
+  const broken = await recordedTalk(url, owner, 6);
+  expect((await post(url, broken, "end", owner)).status).toBe(200);
+  const failed = await waitForTalk(url, broken, owner, (talk) => talk.talk.formatting === "failed");
+  expect(failed).toMatchObject({ captions: [{ id: 1, en: "Ward message 6.", es: "Mensaje 6 del barrio." }] });
+  expect(failed.post).toBeUndefined();
+  expect(failed.revision).toBeUndefined();
+  for (const code of [previous, ordinary, empty]) {
+    expect((await readTalk(url, code, owner)).talk.formatting).toBeUndefined();
+  }
+  expect(inputs).toEqual(["Ward message 6."]);
+
+  await api.stop();
+  const restarted = await fixture.start(Date.now, async (_source, captions) => {
+    inputs.push(captions[0]!.en);
+    return BLOG_POST;
+  });
+  const next = await recordedTalk(restarted.server.url, owner, 7);
+  expect((await post(restarted.server.url, next, "end", owner)).status).toBe(200);
+  await waitForTalk(restarted.server.url, next, owner, (talk) => Boolean(talk.post));
+  expect((await readTalk(restarted.server.url, broken, owner)).talk.formatting).toBe("failed");
+  expect(inputs).toEqual(["Ward message 6.", "Ward message 7."]);
+
+  const retry = (code: string, user: string) =>
+    library(restarted.server.url, `/talks/${code}/retry`, "POST", user);
+  await error(await retry(broken, fixture.other), 404);
+  await error(await retry(ordinary, owner), 404);
+  await error(await retry(next, owner), 404);
+  expect((await retry(broken, owner)).status).toBe(204);
+  await waitForTalk(restarted.server.url, broken, owner, (talk) => Boolean(talk.post));
+  await error(await retry(broken, owner), 404);
+  expect(inputs).toEqual(["Ward message 6.", "Ward message 7.", "Ward message 6."]);
+});
+
+test("edits and deletion win against in-flight formatter results", async () => {
+  const fixture = await liveFixture();
+  const { owner, other } = fixture;
+  const jobs: (ReturnType<typeof deferredPost> & { signal: AbortSignal })[] = [];
+  const api = await fixture.start(Date.now, (_source, _captions, signal) => {
+    const job = { ...deferredPost(), signal };
+    jobs.push(job);
+    return job.promise;
+  });
+  const url = api.server.url;
+  const editedCode = await recordedTalk(url, owner, 4);
+  expect((await post(url, editedCode, "end", owner)).status).toBe(200);
+  await until(() => jobs.length === 1);
+  const replacement = { ...BLOG_POST, en: { ...BLOG_POST.en, title: "Owner's title" } };
+  const edited = await edit(url, editedCode, owner, { revision: 0, post: replacement });
+  expect(edited.status).toBe(200);
+  expect(jobs[0]!.signal.aborted).toBe(true);
+
+  const deletedCode = await recordedTalk(url, owner, 5);
+  const path = `/talks/${deletedCode}`;
+  expect((await library(url, `${path}/save`, "POST", other)).status).toBe(204);
+  expect((await post(url, deletedCode, "end", owner)).status).toBe(200);
+  await until(() => jobs.length === 2);
+  const { token } = await (await library(url, `${path}/share`, "POST", owner)).json();
+  expect((await library(url, path, "DELETE", owner)).status).toBe(204);
+  expect(jobs[1]!.signal.aborted).toBe(true);
+  for (const job of jobs) job.resolve(BLOG_POST);
+
+  const next = await recordedTalk(url, owner, 6);
+  expect((await post(url, next, "end", owner)).status).toBe(200);
+  await until(() => jobs.length === 3);
+  jobs[2]!.resolve(BLOG_POST);
+  await waitForTalk(url, next, owner, (talk) => Boolean(talk.post));
+  expect((await readTalk(url, editedCode, owner)).post).toEqual(replacement);
+  await error(await library(url, path, "GET", owner), 404);
+  await error(await library(url, path, "GET", other), 404);
+  await error(await library(url, `/shared/${token}`), 404);
+  await error(await edit(url, deletedCode, owner, { revision: 0, post: replacement }), 404);
+});
+
+test("a restart without a formatter leaves interrupted talks available to edit", async () => {
+  const fixture = await liveFixture();
+  const { owner } = fixture;
+  const api = await fixture.start(Date.now, () => deferredPost().promise);
+  const code = await recordedTalk(api.server.url, owner, 4);
+  expect((await post(api.server.url, code, "end", owner)).status).toBe(200);
+  expect((await readTalk(api.server.url, code, owner)).talk.formatting).toBe("pending");
+  await api.stop();
+
+  const restarted = await fixture.start();
+  const url = restarted.server.url;
+  expect((await readTalk(url, code, owner)).talk.formatting).toBe("failed");
+  expect((await edit(url, code, owner, { revision: 0, post: BLOG_POST })).status).toBe(200);
+  expect((await readTalk(url, code, owner)).post).toEqual(BLOG_POST);
+});
+
+test("restart recovers unfinished formatting and talks that expired while offline", async () => {
+  const fixture = await liveFixture();
+  const { owner } = fixture;
+  let now = Date.now();
+  const interrupted = deferredPost();
+  const signals: AbortSignal[] = [];
+  const api = await fixture.start(
+    () => now,
+    (_source, _captions, signal) => {
+      signals.push(signal);
+      return interrupted.promise;
+    },
+  );
+  const first = await recordedTalk(api.server.url, owner, 4);
+  expect((await post(api.server.url, first, "end", owner)).status).toBe(200);
+  await until(() => signals.length > 0);
+  const expired = await recordedTalk(api.server.url, owner, 5);
+  await api.stop();
+  expect(signals[0]!.aborted).toBe(true);
+  now += 2 * 60 * 60_000;
+
+  const inputs: string[] = [];
+  const restarted = await fixture.start(
+    () => now,
+    async (_source, captions) => {
+      inputs.push(captions[0]!.en);
+      return BLOG_POST;
+    },
+  );
+  const url = restarted.server.url;
+  expect((await waitForTalk(url, first, owner, (talk) => Boolean(talk.post))).post).toEqual(BLOG_POST);
+  expect(await waitForTalk(url, expired, owner, (talk) => Boolean(talk.post))).toMatchObject({
+    post: BLOG_POST,
+    talk: { status: "ended" },
+  });
+  expect(inputs).toEqual(["Ward message 4.", "Ward message 5."]);
+  interrupted.resolve({ ...BLOG_POST, en: { ...BLOG_POST.en, title: "Interrupted result" } });
+  expect((await readTalk(url, first, owner)).post).toEqual(BLOG_POST);
+
+  const expiresOnline = await recordedTalk(url, owner, 6);
+  now += 20 * 60_000;
+  const share = await library(url, `/talks/${expiresOnline}/share`, "POST", owner);
+  expect(share.status).toBe(200);
+  await waitForTalk(url, expiresOnline, owner, (talk) => Boolean(talk.post));
+  expect(inputs).toEqual(["Ward message 4.", "Ward message 5.", "Ward message 6."]);
+});
+
+function deferredPost() {
+  let resolve!: (post: Post) => void;
+  const promise = new Promise<Post>((complete) => {
+    resolve = complete;
+  });
+  return { promise, resolve };
+}
+
+async function recordedTalk(url: URL, owner: string, marker: number, formatPost = true) {
+  const { code } = session.parse(await (await create(url, owner, "en", true, formatPost)).json());
+  expect((await post(url, code, "audio", owner, wav(marker))).status).toBe(204);
+  return code;
+}
+
+function edit(url: URL, code: string, owner: string | undefined, input: unknown, type = "application/json") {
+  return fetch(new URL(`/talks/${code}/post`, url), {
+    method: "POST",
+    headers: { ...(owner && { Authorization: `Bearer ${owner}` }), "Content-Type": type },
+    body: JSON.stringify(input),
+  });
+}
+
+async function readTalk(url: URL, code: string, user: string) {
+  return transcript.parse(await (await library(url, `/talks/${code}`, "GET", user)).json());
+}
+
+async function waitForTalk(
+  url: URL,
+  code: string,
+  user: string,
+  ready: (talk: Awaited<ReturnType<typeof readTalk>>) => boolean,
+) {
+  const deadline = Date.now() + 1500;
+  while (true) {
+    const talk = await readTalk(url, code, user);
+    if (ready(talk)) return talk;
+    if (Date.now() >= deadline) throw new Error(`Timed out waiting for talk ${code}`);
+    await Bun.sleep(5);
+  }
+}
+
 function library(url: URL, path: string, method = "GET", token?: string, origin?: string) {
   return fetch(new URL(path, url), {
     method,
@@ -388,11 +694,16 @@ function library(url: URL, path: string, method = "GET", token?: string, origin?
   });
 }
 
-async function create(url: URL, token?: string, source = "en", saveTranscript = true) {
+async function create(url: URL, token?: string, source = "en", saveTranscript = true, formatPost = false) {
   return fetch(new URL("/sessions", url), {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(token && { Authorization: `Bearer ${token}` }) },
-    body: JSON.stringify({ title: " Sunday meeting ", source, saveTranscript: saveTranscript || undefined }),
+    body: JSON.stringify({
+      title: " Sunday meeting ",
+      source,
+      saveTranscript: saveTranscript || undefined,
+      formatPost: formatPost || undefined,
+    }),
   });
 }
 
@@ -557,7 +868,7 @@ async function liveFixture() {
     wrongParty,
     transcriptions,
     translations,
-    async start(now = Date.now) {
+    async start(now = Date.now, formatPost?: PostFormatter) {
       const store = await openStore(createClient({ url: databaseUrl }), now());
       const api = await startApi({
         port: 0,
@@ -568,6 +879,7 @@ async function liveFixture() {
           store,
           verifyOwner: clerkOwnerVerifier("sk_test_local", WEB_ORIGIN, stub.url.href),
           provider: groqProvider("groq-local", stub.url.origin),
+          formatPost,
         },
       });
       let stopped = false;

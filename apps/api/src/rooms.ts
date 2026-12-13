@@ -1,6 +1,7 @@
 import type { Caption, Session, SessionEvent } from "@angel/protocol";
 import { readWav, type AudioProvider } from "./audio";
 import { HttpError } from "./http";
+import { startPosts, type PostFormatter } from "./posts";
 import { CAPTION_LIMIT, ENDED_RETENTION_MS, type Store, type StoredRoom } from "./store";
 
 const IDLE_MS = 20 * 60_000;
@@ -34,6 +35,7 @@ export type Mode =
       demo: false;
       store: Store;
       provider: AudioProvider;
+      formatPost?: PostFormatter;
       verifyOwner: (token: string) => Promise<string | null>;
     };
 
@@ -45,10 +47,12 @@ export async function createRooms(mode: Mode, now: () => number) {
   let needsPrune = false;
   let stopped = false;
   if (!mode.demo) {
+    if (!mode.formatPost) await mode.store.disableFormatting();
     for (const stored of await mode.store.load(now())) {
       rooms.set(stored.session.code, runtimeRoom(stored));
     }
   }
+  const posts = !mode.demo && mode.formatPost ? startPosts(mode.store, mode.formatPost) : undefined;
 
   function expireAt(session: Session, time: number) {
     return Math.min(time + IDLE_MS, session.startedAt + LIFETIME_MS);
@@ -88,7 +92,10 @@ export async function createRooms(mode: Mode, now: () => number) {
     room.phase = new AbortController();
     room.session = { ...room.session, status };
     room.expiresAt = expiresAt;
-    if (status === "ended") room.captions.length = 0;
+    if (status === "ended") {
+      room.captions.length = 0;
+      posts?.wake();
+    }
     publish(room, { type: "status", status });
     if (status === "ended") {
       const peers = [...room.peers];
@@ -137,6 +144,18 @@ export async function createRooms(mode: Mode, now: () => number) {
   sweep.unref();
 
   return {
+    async retryPost(code: string, userId: string) {
+      if (mode.demo || !posts) throw new HttpError(503, "Formatting is unavailable.");
+      if (!(await mode.store.retryPost(code, userId, now()))) {
+        throw new HttpError(404, "No failed post available to retry.");
+      }
+      posts.wake();
+    },
+
+    cancelPost(code: string) {
+      posts?.cancel(code);
+    },
+
     async withRoom<T>(
       code: string,
       operation: () => Promise<T>,
@@ -154,7 +173,7 @@ export async function createRooms(mode: Mode, now: () => number) {
       });
     },
 
-    async create(input: Pick<Session, "source" | "title">, ownerId: string) {
+    async create(input: Pick<Session, "source" | "title">, ownerId: string, formatPost?: true) {
       const startedAt = now();
       const active = [...rooms.values()].filter(
         (room) => room.session.status !== "ended" && startedAt < room.expiresAt,
@@ -186,7 +205,7 @@ export async function createRooms(mode: Mode, now: () => number) {
             expiresAt: expireAt(session, startedAt),
             captions: [],
           });
-          if (!mode.demo && !(await mode.store.create(room))) continue;
+          if (!mode.demo && !(await mode.store.create(room, Boolean(posts && formatPost)))) continue;
           rooms.set(code, room);
           if (mode.demo) scheduleDemo(room);
           return session;
@@ -301,6 +320,7 @@ export async function createRooms(mode: Mode, now: () => number) {
 
     stop() {
       stopped = true;
+      posts?.stop();
       clearInterval(sweep);
       for (const room of rooms.values()) {
         clearTimeout(room.demoTimer);

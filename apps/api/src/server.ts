@@ -1,4 +1,4 @@
-import { createSession, sessionCode, type Session } from "@angel/protocol";
+import { createSession, postEdit, sessionCode, type Session } from "@angel/protocol";
 import { HttpError, mediaType, readBody } from "./http";
 import { createRooms, type Mode } from "./rooms";
 
@@ -6,13 +6,31 @@ const CONTROL = { pause: "paused", resume: "live", end: "ended" } as const satis
   string,
   Session["status"]
 >;
-const TALK_METHODS = { save: ["POST"], share: ["POST", "DELETE"], detail: ["GET", "DELETE"], read: ["GET"] };
+const TALK_METHODS = {
+  save: ["POST"],
+  share: ["POST", "DELETE"],
+  post: ["POST"],
+  retry: ["POST"],
+  detail: ["GET", "DELETE"],
+  read: ["GET"],
+};
+const MAX_POST_JSON_BYTES = 6_010_000;
 
 type SocketData = {
   code: string;
   host: boolean;
   detach?: () => void;
 };
+
+async function readJson(request: Request, maxBytes: number): Promise<unknown> {
+  if (mediaType(request) !== "application/json") throw new HttpError(415, "Expected application/json.");
+  const body = await readBody(request, maxBytes);
+  try {
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
+  } catch {
+    throw new HttpError(400, "Invalid JSON.");
+  }
+}
 
 export async function startApi(options: { port: number; webOrigin: string; mode: Mode; now?: () => number }) {
   const { mode, webOrigin } = options;
@@ -42,12 +60,12 @@ export async function startApi(options: { port: number; webOrigin: string; mode:
             return Response.json({ ok: true }, { headers });
           }
 
-          const talkRoute = /^\/talks\/([^/]+)(?:\/(save|share))?$/.exec(url.pathname);
+          const talkRoute = /^\/talks\/([^/]+)(?:\/(save|share|post|retry))?$/.exec(url.pathname);
           const sharedRoute = /^\/shared\/([A-Za-z0-9_-]{43})$/.exec(url.pathname);
           const isLibrary = url.pathname === "/talks";
           if (isLibrary || talkRoute || sharedRoute) {
             const code = sessionCode.safeParse(talkRoute?.[1]);
-            const action = talkRoute?.[2] as "save" | "share" | undefined;
+            const action = talkRoute?.[2] as "save" | "share" | "post" | "retry" | undefined;
             const methods = TALK_METHODS[action ?? (talkRoute ? "detail" : "read")];
             const allow = [...methods, "OPTIONS"].join(", ");
             if (talkRoute && !code.success) throw new HttpError(404, "Talk not found.");
@@ -89,6 +107,22 @@ export async function startApi(options: { port: number; webOrigin: string; mode:
               );
               if (!share) throw new HttpError(404, "Ended talk not found.");
               if (token) return Response.json({ token: share.share_token }, { headers });
+            } else if (action === "retry") {
+              await readBody(request, 0);
+              await rooms.retryPost(talkCode, userId);
+            } else if (action === "post") {
+              const input = postEdit.safeParse(await readJson(request, MAX_POST_JSON_BYTES));
+              if (!input.success) throw new HttpError(400, "Expected a valid revision and bilingual post.");
+              const { revision, post } = input.data;
+              const updated = await rooms.withRoom(talkCode, () =>
+                store.editPost(talkCode, userId, now(), revision, post),
+              );
+              if (!updated) throw new HttpError(404, "Talk not found.");
+              if (updated === "active") throw new HttpError(409, "End the talk before editing its post.");
+              if (updated === "stale")
+                throw new HttpError(409, "The post changed. Reload it before editing.");
+              rooms.cancelPost(talkCode);
+              return Response.json(updated, { headers });
             } else if (request.method === "DELETE") {
               const result = await rooms.withRoom(
                 talkCode,
@@ -98,6 +132,7 @@ export async function startApi(options: { port: number; webOrigin: string; mode:
               if (!result) {
                 throw new HttpError(404, "Talk not found or unavailable to delete.");
               }
+              if (result === "deleted") rooms.cancelPost(talkCode);
             } else {
               const talk = await store.talk(talkCode, userId, now());
               if (!talk) throw new HttpError(404, "Talk not found.");
@@ -144,26 +179,19 @@ export async function startApi(options: { port: number; webOrigin: string; mode:
           }
 
           if (isCreate) {
-            if (mediaType(request) !== "application/json") {
-              throw new HttpError(415, "Expected application/json.");
-            }
-            const body = await readBody(request, 4096);
-            let payload: unknown;
-            try {
-              payload = JSON.parse(new TextDecoder().decode(body));
-            } catch {
-              throw new HttpError(400, "Invalid JSON.");
-            }
-            const input = createSession.safeParse(payload);
+            const input = createSession.safeParse(await readJson(request, 4096));
             if (!input.success) throw new HttpError(400, "Expected a title and source language (en or es).");
-            const { title, source, saveTranscript } = input.data;
+            const { title, source, saveTranscript, formatPost } = input.data;
             if (!mode.demo && !saveTranscript) {
               throw new HttpError(
                 409,
                 "Refresh the page to review how transcripts are saved before going live.",
               );
             }
-            return Response.json(await rooms.create({ title, source }, ownerId), { status: 201, headers });
+            return Response.json(await rooms.create({ title, source }, ownerId, formatPost), {
+              status: 201,
+              headers,
+            });
           }
 
           if (!code.success) throw new HttpError(404, "Session not found.");
