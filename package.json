@@ -13,6 +13,7 @@
     "start": "turbo run start",
     "typecheck": "turbo run typecheck && tsc",
     "test": "turbo run test",
+    "test:tear": "bun run --cwd apps/api test:tear",
     "test:e2e": "playwright test"
   },
   "devDependencies": {

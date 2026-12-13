@@ -5,4 +5,4 @@ export default process.env.NEXT_PUBLIC_DEMO_MODE === "true" || !process.env.NEXT
   ? () => NextResponse.next()
   : clerkMiddleware();
 
-export const config = { matcher: ["/", "/__clerk/(.*)"] };
+export const config = { matcher: ["/", "/library/:path*", "/s/:code", "/__clerk/(.*)"] };

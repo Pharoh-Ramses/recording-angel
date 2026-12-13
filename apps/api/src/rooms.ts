@@ -45,7 +45,7 @@ export async function createRooms(mode: Mode, now: () => number) {
   let needsPrune = false;
   let stopped = false;
   if (!mode.demo) {
-    for (const stored of await mode.store.load()) {
+    for (const stored of await mode.store.load(now())) {
       rooms.set(stored.session.code, runtimeRoom(stored));
     }
   }
@@ -137,6 +137,15 @@ export async function createRooms(mode: Mode, now: () => number) {
   sweep.unref();
 
   return {
+    forgetEnded(code: string) {
+      if (rooms.get(code)?.session.status === "ended") rooms.delete(code);
+    },
+
+    async expireIfNeeded(code: string) {
+      const room = rooms.get(code);
+      if (room && room.session.status !== "ended" && now() >= room.expiresAt) await expire(room);
+    },
+
     async create(input: Pick<Session, "source" | "title">, ownerId: string) {
       const startedAt = now();
       const active = [...rooms.values()].filter(
@@ -183,7 +192,7 @@ export async function createRooms(mode: Mode, now: () => number) {
 
     attach(code: string, peer: Peer) {
       const room = rooms.get(code);
-      if (!room || (room.session.status === "ended" && room.expiresAt + ENDED_RETENTION_MS <= now())) {
+      if (!room || room.expiresAt + ENDED_RETENTION_MS <= now()) {
         peer.close(4404, "Session not found.");
         return;
       }
@@ -269,7 +278,9 @@ export async function createRooms(mode: Mode, now: () => number) {
             assertLive(room, phase);
             const expiresAt = expireAt(room.session, now());
             const caption = text && { ...text, id: (room.captions.at(-1)?.id ?? 0) + 1 };
-            await store.saveCaption(room.session.code, expiresAt, caption);
+            if (!(await store.saveCaption(room.session.code, expiresAt, caption))) {
+              throw new HttpError(409, "Session is no longer live for this upload.");
+            }
             room.expiresAt = expiresAt;
             if (caption) addCaption(room, caption);
           });

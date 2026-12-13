@@ -125,8 +125,21 @@ export function Studio({
         <main className="center panel">
           <Check size={36} />
           <h1>{es ? "Sesión finalizada" : "Session ended"}</h1>
-          <p>{es ? "Ya no se comparten subtítulos." : "Captions are no longer being shared."}</p>
-          <button className="primary" onClick={onFinish}>
+          <p>
+            {demo
+              ? es
+                ? "Ya no se comparten subtítulos."
+                : "Captions are no longer being shared."
+              : es
+                ? "La transcripción se guardó en tu biblioteca."
+                : "The transcript is in your library."}
+          </p>
+          {!demo && (
+            <a className="primary compact library-link" href={`/library/${code}`}>
+              {es ? "Ver transcripción" : "View transcript"} <ArrowRight />
+            </a>
+          )}
+          <button className={demo ? "primary" : "return"} onClick={onFinish}>
             {es ? "Volver al inicio" : "Back home"}
           </button>
         </main>
@@ -212,6 +225,13 @@ export function Studio({
               ? "Los subtítulos se detendrán para todos y el enlace dejará de funcionar."
               : "Captions will stop for everyone and the join link will close."}
           </p>
+          {!demo && (
+            <p className="hint">
+              {es
+                ? "Tú y quienes guardaron el discurso podrán leer la transcripción hasta que la elimines."
+                : "You and readers who saved this talk can revisit the transcript until you delete it."}
+            </p>
+          )}
           <button disabled={busy} className="danger full" onClick={() => command("end")}>
             {busy ? (es ? "Finalizando…" : "Ending…") : endLabel}
           </button>

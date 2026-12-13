@@ -6,6 +6,7 @@ const CONTROL = { pause: "paused", resume: "live", end: "ended" } as const satis
   string,
   Session["status"]
 >;
+const TALK_METHODS = { save: ["POST"], share: ["POST", "DELETE"], detail: ["GET", "DELETE"], read: ["GET"] };
 
 type SocketData = {
   code: string;
@@ -15,7 +16,15 @@ type SocketData = {
 
 export async function startApi(options: { port: number; webOrigin: string; mode: Mode; now?: () => number }) {
   const { mode, webOrigin } = options;
-  const rooms = await createRooms(mode, options.now ?? Date.now);
+  const now = options.now ?? Date.now;
+  const rooms = await createRooms(mode, now);
+  async function verifiedUser(request: Request) {
+    const token = /^Bearer (\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
+    if (!token) return null;
+    if (mode.demo) return token === "demo" ? "demo" : null;
+    return token === "demo" ? null : mode.verifyOwner(token);
+  }
+
   let server: Bun.Server<SocketData>;
   try {
     server = Bun.serve<SocketData>({
@@ -32,6 +41,68 @@ export async function startApi(options: { port: number; webOrigin: string; mode:
           if (request.method === "GET" && url.pathname === "/health") {
             return Response.json({ ok: true }, { headers });
           }
+
+          const talkRoute = /^\/talks\/([^/]+)(?:\/(save|share))?$/.exec(url.pathname);
+          const sharedRoute = /^\/shared\/([A-Za-z0-9_-]{43})$/.exec(url.pathname);
+          const isLibrary = url.pathname === "/talks";
+          if (isLibrary || talkRoute || sharedRoute) {
+            const code = sessionCode.safeParse(talkRoute?.[1]);
+            const action = talkRoute?.[2] as "save" | "share" | undefined;
+            const methods = TALK_METHODS[action ?? (talkRoute ? "detail" : "read")];
+            const allow = [...methods, "OPTIONS"].join(", ");
+            if (talkRoute && !code.success) throw new HttpError(404, "Talk not found.");
+            if (request.method === "OPTIONS") {
+              headers.set("Access-Control-Allow-Methods", allow);
+              headers.set("Access-Control-Allow-Headers", "Authorization, Content-Type");
+              return new Response(null, { status: 204, headers });
+            }
+            if (!methods.includes(request.method)) {
+              headers.set("Allow", allow);
+              throw new HttpError(405, "Method not allowed.");
+            }
+            if (sharedRoute) {
+              const shared = mode.demo ? null : await mode.store.sharedTalk(sharedRoute[1]!);
+              if (!shared) throw new HttpError(404, "Shared talk not found.");
+              return Response.json(shared, { headers });
+            }
+            const userId = mode.demo ? null : await verifiedUser(request);
+            if (!userId || mode.demo) {
+              headers.set("WWW-Authenticate", "Bearer");
+              throw new HttpError(401, "Valid authorization is required.");
+            }
+            const { store } = mode;
+            if (isLibrary) return Response.json(await store.talks(userId, now()), { headers });
+            if (!code.success) throw new HttpError(404, "Talk not found.");
+            const talkCode = code.data;
+            if (action === "save") {
+              await readBody(request, 0);
+              if (!(await store.saveTalk(talkCode, userId, now()))) {
+                throw new HttpError(404, "Talk is unavailable to save.");
+              }
+            } else if (action === "share") {
+              await rooms.expireIfNeeded(talkCode);
+              const token =
+                request.method === "POST"
+                  ? Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url")
+                  : null;
+              const share = await store.setShare(talkCode, userId, token);
+              if (!share) throw new HttpError(404, "Ended talk not found.");
+              if (token) return Response.json({ token: share.share_token }, { headers });
+            } else if (request.method === "DELETE") {
+              await rooms.expireIfNeeded(talkCode);
+              const result = await store.deleteTalk(talkCode, userId);
+              if (!result) {
+                throw new HttpError(404, "Talk not found or unavailable to delete.");
+              }
+              if (result === "deleted") rooms.forgetEnded(talkCode);
+            } else {
+              const talk = await store.talk(talkCode, userId, now());
+              if (!talk) throw new HttpError(404, "Talk not found.");
+              return Response.json(talk, { headers });
+            }
+            return new Response(null, { status: 204, headers });
+          }
+
           const route = /^\/sessions\/([^/]+)\/(ws|pause|resume|end|audio)$/.exec(url.pathname);
           const code = sessionCode.safeParse(route?.[1]);
           const action = route?.[2];
@@ -63,16 +134,7 @@ export async function startApi(options: { port: number; webOrigin: string; mode:
             throw new HttpError(405, "Method not allowed.");
           }
 
-          const token = /^Bearer (\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
-          const ownerId =
-            token &&
-            (mode.demo
-              ? token === "demo"
-                ? "demo"
-                : null
-              : token === "demo"
-                ? null
-                : await mode.verifyOwner(token));
+          const ownerId = await verifiedUser(request);
           if (!ownerId) {
             headers.set("WWW-Authenticate", "Bearer");
             throw new HttpError(401, "Valid host authorization is required.");
@@ -91,7 +153,14 @@ export async function startApi(options: { port: number; webOrigin: string; mode:
             }
             const input = createSession.safeParse(payload);
             if (!input.success) throw new HttpError(400, "Expected a title and source language (en or es).");
-            return Response.json(await rooms.create(input.data, ownerId), { status: 201, headers });
+            const { title, source, saveTranscript } = input.data;
+            if (!mode.demo && !saveTranscript) {
+              throw new HttpError(
+                409,
+                "Refresh the page to review how transcripts are saved before going live.",
+              );
+            }
+            return Response.json(await rooms.create({ title, source }, ownerId), { status: 201, headers });
           }
 
           if (!code.success) throw new HttpError(404, "Session not found.");

@@ -1,7 +1,7 @@
 "use client";
 
 import { SignInButton, UserButton, useAuth, useClerk } from "@clerk/nextjs";
-import { ArrowRight, CircleHelp, Mic, QrCode, Radio, Users } from "lucide-react";
+import { ArrowRight, BookOpen, CircleHelp, Mic, QrCode, Radio, Users } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { sessionCode, type Session, type Language } from "@angel/protocol";
@@ -111,12 +111,22 @@ export function Home(access: Access) {
     <div className="landing">
       <header className="site-header">
         <Brand />
-        <nav>
+        <nav className={signedIn ? "signed-in" : undefined}>
           <button className="help" onClick={() => setDialog("help")} aria-label={helpLabel}>
             <CircleHelp size={19} />
             <span>{helpLabel}</span>
           </button>
           <LanguageMenu language={language} onChange={setLanguage} />
+          {signedIn && (
+            <a
+              className="secondary compact library-link"
+              href="/library"
+              aria-label={es ? "Mi biblioteca" : "My library"}
+            >
+              <BookOpen />
+              <span>{es ? "Mi biblioteca" : "My library"}</span>
+            </a>
+          )}
           {access.mode === "clerk" &&
             (access.userId ? (
               <UserButton />
@@ -186,8 +196,8 @@ export function Home(access: Access) {
               <strong>{es ? "Lee a tu ritmo" : "Follow along"}</strong>
               <p>
                 {es
-                  ? "Lee en español, inglés o ambos. Los subtítulos automáticos pueden tardar unos segundos y contener errores."
-                  : "Read in English, Spanish or both. Automatic captions can take a few seconds and may contain mistakes."}
+                  ? "Lee en español, inglés o ambos. Para volver a leer el discurso, inicia sesión y guárdalo durante la reunión."
+                  : "Read in English, Spanish or both. To revisit a talk, sign in and save it during the meeting."}
               </p>
             </div>
           </div>
@@ -237,8 +247,8 @@ export function Home(access: Access) {
                     ? "Esta demostración usa subtítulos de ejemplo. El micrófono permanecerá apagado."
                     : "This demo uses sample captions. Your microphone stays off."
                   : es
-                    ? "Con el permiso del orador, enviaremos audio a Groq para traducirlo. La aplicación no guarda el audio. Quien tenga el código puede leer los subtítulos."
-                    : "Get the speaker’s permission first. Groq processes the audio. This app doesn’t save it. Anyone with the code can read the captions."}
+                    ? "Pide permiso al orador. Groq procesa el audio y la aplicación solo guarda el texto en ambos idiomas hasta que lo elimines. Quien tenga el código puede leer los subtítulos y guardar el discurso en su cuenta durante la sesión."
+                    : "Get the speaker’s permission first. Groq processes the audio. We save only the bilingual transcript until you delete it. Anyone with the code can read live captions and save the talk to their account during the session."}
               </p>
               {error && <p role="alert">{error}</p>}
               <button disabled={busy} className="primary full">

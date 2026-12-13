@@ -55,7 +55,7 @@ Use an HTTPS web origin that phones can reach. The microphone needs a secure bro
 
 ## Deploy on Railway
 
-Create two services in one project. Give each a public HTTPS domain and use the repository root as the build context for both. Set these variables in Railway before deploying.
+The pilot uses a dynamic Railway Website named `recording-angel-org` for [recordingangel.org](https://recordingangel.org) and a Bun service named `recording-angel-api`. Use the repository root as the build context for both. Set these variables in Railway before deploying.
 
 | Service | Variables                                                                                                                                                      |
 | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -65,6 +65,8 @@ Create two services in one project. Give each a public HTTPS domain and use the 
 Mount a persistent volume at `/data` on the API. Its container defaults to `TURSO_DATABASE_URL=file:/data/angel.db`. For hosted Turso, omit the volume and set the remote URL and token described above. Keep a single API replica. Schedule API deployments between meetings because they disconnect listeners and interrupt uploads.
 
 Deploy both services from the root. Rebuild the web service whenever a `NEXT_PUBLIC_` variable changes. Check `/health` on the API, open the web domain, sign in as a host and scan a new QR code from another device.
+
+The original `recording-angel` service serves only [the static redirect](deploy/redirect/_redirects) for `www` and older Railway links. Deploy that Website from `deploy/redirect` without environment secrets. The API accepts the canonical origin `https://recordingangel.org`. Keep the two Railway routing records and their ownership TXT records in Spaceship.
 
 The [Railway Free plan](https://docs.railway.com/pricing/free-plan) puts idle services to sleep and stops them when the monthly allowance runs out. Start a rehearsal before the meeting to wake both services. Check the [Groq project limits](https://console.groq.com/settings/limits) separately. For a public rollout, use a production Clerk instance and restrict who can host if you are covering their usage.
 

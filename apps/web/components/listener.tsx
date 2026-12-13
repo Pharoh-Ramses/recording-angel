@@ -5,6 +5,7 @@ import { Check, Minus, Plus } from "lucide-react";
 import { useRoom } from "@/lib/use-room";
 import { Brand, LanguageMenu, useLanguage } from "./common";
 import { Captions, Status } from "./transcript";
+import { SaveTalk } from "./save-talk";
 
 export function Listener({ code }: { code: string }) {
   const { room, connection } = useRoom(code);
@@ -51,6 +52,7 @@ export function Listener({ code }: { code: string }) {
       {header}
       <main className="reader-panel">
         <div className="reader-head">
+          {!room.session.demo && !ended && <SaveTalk code={code} es={es} />}
           <Status status={room.session.status} {...{ es, connection }} demo={room.session.demo} />
           <h1>{room.session.title}</h1>
         </div>
@@ -82,7 +84,15 @@ export function Listener({ code }: { code: string }) {
         <Captions captions={room.captions} {...{ language, both, size, es }} />
         <footer>
           {ended ? (
-            <a href="/">{es ? "Volver al inicio" : "Back home"}</a>
+            <a href={room.session.demo ? "/" : "/library"}>
+              {room.session.demo
+                ? es
+                  ? "Volver al inicio"
+                  : "Back home"
+                : es
+                  ? "Mi biblioteca"
+                  : "My library"}
+            </a>
           ) : room.session.demo ? (
             es ? (
               "Demostración con texto de ejemplo"
