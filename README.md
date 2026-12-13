@@ -17,7 +17,7 @@ bun run demo
 4. Pause, resume, and end the session in the host tab.
 5. Select **View talk** to try the editor. Open **My talks** to see the dashboard.
 
-Demo mode uses sample captions and preset titles and summaries. The host tab keeps rehearsals and edits in session storage. Closing the tab clears them. Demo mode skips Clerk, rejects microphone uploads, and makes no Groq or OpenAI calls. Anyone who knows a demo code can control that demo. Use it only for rehearsals.
+Demo mode uses sample captions and preset titles and summaries. The host tab keeps rehearsals and edits in session storage. Closing the tab clears them. Demo mode skips Clerk, rejects microphone uploads, and makes no Groq or xAI calls. Anyone who knows a demo code can control that demo. Use it only for rehearsals.
 
 To scan a QR code on a phone, connect both devices to the same trusted Wi-Fi network. Replace the example address with your computer's LAN address. Stop the first demo and run the following command.
 
@@ -54,9 +54,9 @@ Listeners who sign in and select **Save talk** during a session keep read access
 
 ## Enable automatic formatting
 
-Set `OPENAI_API_KEY` in the API's local environment or on the Railway API service. Restart the API before starting a new session. Keep this key off the web service. To use [ChatGPT API credits](https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions), claim the grant and create a project key in the linked API organization. Check its billing settings. Requests can use purchased credits after the grant runs out.
+Set `GROK_API_KEY` to your xAI API key in `apps/api/.env.local` or on the Railway API service. Keep `GROQ_API_KEY` for live captions and translation. Keep both keys off the web service. Restart the API before starting a new session.
 
-When a new session ends or expires, the API sends the numbered source captions to [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) through the Responses API with low reasoning effort and `store: false`. The model returns titles and summaries in both languages and a list of paragraph breaks. The API builds the paragraphs from the original caption pairs. It skips empty sessions and never sends historical talks for automatic formatting.
+When a new session ends or expires, the API sends the numbered source captions to [Grok 4.3](https://docs.grok.com/developers/models/grok-4.3) through the xAI Responses API with low reasoning effort and `store: false`. The model returns titles and summaries in both languages and a list of paragraph breaks. The API builds the paragraphs from the original caption pairs. It skips empty sessions and never sends historical talks for automatic formatting.
 
 Without a key, or if formatting fails, the host can still read and edit the transcript. After a failed request, the host can choose **Retry formatting** once per minute until a post is saved. The API processes one talk at a time and resumes interrupted work on restart. A restart during a request can incur a second charge.
 
@@ -105,6 +105,6 @@ bunx playwright install chromium
 bun run test:e2e
 ```
 
-If Chromium is already installed, skip the download and set `CHROMIUM_PATH` to the executable. Stop other processes on ports 3000 and 3001 before starting the browser tests. The tests start their own demo, decode the QR image, and exercise guest access, reconnection, meeting controls, microphone cleanup, the dashboard, and editing. The API tests use local SQLite, signed test tokens, and local substitutes for Clerk's key service, Groq, and OpenAI. They do not use paid services.
+If Chromium is already installed, skip the download and set `CHROMIUM_PATH` to the executable. Stop other processes on ports 3000 and 3001 before starting the browser tests. The tests start their own demo, decode the QR image, and exercise guest access, reconnection, meeting controls, microphone cleanup, the dashboard, and editing. The API tests use local SQLite, signed test tokens, and local substitutes for Clerk's key service, Groq, and xAI. They do not use paid services.
 
 To test a running demo, set `DEMO_URL` to its web origin. The browser tests expect both services in demo mode.

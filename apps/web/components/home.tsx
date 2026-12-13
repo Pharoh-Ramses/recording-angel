@@ -251,8 +251,8 @@ export function Home(access: Access) {
                     ? "Esta demostración usa subtítulos de ejemplo. El micrófono permanecerá apagado."
                     : "This demo uses sample captions. Your microphone stays off."
                   : es
-                    ? "Pide permiso al orador. Groq procesa el audio. Al terminar, OpenAI puede recibir la transcripción para crear el título, el resumen y los párrafos. Guardamos el texto en ambos idiomas hasta que lo elimines. Quien tenga el código puede leer y guardar el discurso durante la sesión."
-                    : "Get the speaker’s permission. Groq processes audio. After the session, OpenAI may receive the transcript to create a title, summary and paragraphs. We keep the bilingual text until you delete it. Anyone with the code can read and save the talk during the session."}
+                    ? "Pide permiso al orador. Groq procesa el audio. Al terminar, podemos enviar la transcripción a Grok de xAI para crear el título, resumir el discurso y separar los párrafos. Guardamos el texto en ambos idiomas hasta que lo elimines. Quien tenga el código puede leer y guardar el discurso durante la sesión."
+                    : "Get the speaker’s permission. Groq processes audio. After the session, we may send the transcript to xAI’s Grok for a title, summary and paragraph breaks. We keep the bilingual text until you delete it. Anyone with the code can read and save the talk during the session."}
               </p>
               {error && <p role="alert">{error}</p>}
               <button disabled={busy} className="primary full">

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { openAIFormatter } from "../src/formatter";
+import { grokFormatter } from "../src/formatter";
 
 const captions = [
   { id: 1, es: "En nuestra calle", en: "On our street" },
@@ -22,7 +22,7 @@ function completion(data: unknown) {
   };
 }
 
-test("Astra sees only the source language and chooses boundaries without rewriting either transcript", async () => {
+test("Grok sees only the source language and chooses boundaries without rewriting either transcript", async () => {
   let request: Request | undefined;
   const server = Bun.serve({
     port: 0,
@@ -32,13 +32,13 @@ test("Astra sees only the source language and chooses boundaries without rewriti
     },
   });
   try {
-    const format = openAIFormatter("test-key", server.url.origin);
+    const format = grokFormatter("test-key", server.url.origin);
     const post = await format("es", captions, new AbortController().signal);
     expect(request!.headers.get("Authorization")).toBe("Bearer test-key");
     expect(new URL(request!.url).pathname).toBe("/responses");
     const payload = (await request!.json()) as { input: string };
     expect(payload).toMatchObject({
-      model: "gpt-6.3-astra",
+      model: "grok-4.3",
       reasoning: { effort: "low" },
       store: false,
       text: { format: { type: "json_schema", strict: true } },
@@ -65,10 +65,10 @@ test("malformed, refused, incomplete or failed generations are never published",
   ];
   const server = Bun.serve({ port: 0, fetch: () => responses.shift()! });
   try {
-    const format = openAIFormatter("test-key", server.url.origin);
+    const format = grokFormatter("test-key", server.url.origin);
     const count = responses.length;
     for (let i = 0; i < count; i++) {
-      await expect(format("en", captions, new AbortController().signal)).rejects.toThrow(/OpenAI/);
+      await expect(format("en", captions, new AbortController().signal)).rejects.toThrow(/Grok/);
     }
   } finally {
     await server.stop(true);
