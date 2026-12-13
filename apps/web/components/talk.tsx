@@ -1,172 +1,185 @@
 "use client";
 
-import { useAuth } from "@clerk/nextjs";
-import type { Caption, Language, Transcript } from "@angel/protocol";
-import { Check, Copy, Link2, Share2, Trash2 } from "lucide-react";
+import { ArrowUpRight, Check, PenLine } from "lucide-react";
 import { useState } from "react";
-import { libraryApi } from "@/lib/api";
-import { Modal } from "./common";
+import type { Language, Post, SharedTranscript, Transcript } from "@angel/protocol";
+import type { LibraryClient } from "@/lib/api";
+import { languages } from "./common";
+import { TalkActions } from "./talk-actions";
+import { PostEditor } from "./post-editor";
 
-export function TalkText({ language, captions }: { language: Language; captions: Caption[] }) {
+function readingCopy({ talk, captions, post }: SharedTranscript): Post {
+  if (post) return post;
+  function page(language: Language) {
+    const body = captions
+      .map((caption, i) => {
+        const previous = captions[i - 1];
+        const end = previous && /[.!?…][”"’]?$/.test(previous[talk.source]);
+        return (i === 0 ? "" : end ? "\n\n" : " ") + caption[language];
+      })
+      .join("");
+    return { title: talk.title, summary: "", body };
+  }
+  return { en: page("en"), es: page("es") };
+}
+
+export function Article({ language, transcript }: { language: Language; transcript: SharedTranscript }) {
   const [both, setBoth] = useState(false);
   const es = language === "es";
   const other = es ? "en" : "es";
+  const { talk } = transcript;
+  const copy = readingCopy(transcript);
+  const { title, summary, body } = copy[language];
+  const date = new Date(talk.startedAt);
+  const paragraphs = body.split(/\n\s*\n/);
+  const translation = both ? copy[other].body.split(/\n\s*\n/) : [];
+  const paired = paragraphs.length === translation.length;
+
   return (
-    <article className="panel talk-text" aria-label={es ? "Transcripción" : "Transcript"}>
-      <div className="reader-controls">
-        <button className="toggle" aria-pressed={both} onClick={() => setBoth(!both)}>
-          <span>{both && <Check size={15} />}</span>
-          {es ? "Ambos idiomas" : "Both languages"}
-        </button>
-        <small>{es ? "Traducción automática" : "Automatic translation"}</small>
-      </div>
-      {captions.length === 0 && (
-        <p className="hint">
+    <article className="article" lang={language}>
+      <header>
+        <time dateTime={date.toISOString()}>
+          {new Intl.DateTimeFormat(language, { dateStyle: "long", timeStyle: "short" }).format(date)}
+        </time>
+        <h1>{title}</h1>
+        {summary && <p className="standfirst">{summary}</p>}
+        {talk.title !== title && <p className="meeting-name">{talk.title}</p>}
+      </header>
+      {!body ? (
+        <p className="archive-notice">
           {es ? "No hay subtítulos en esta transcripción." : "This transcript has no captions."}
         </p>
+      ) : (
+        <>
+          <div className="reader-controls">
+            <span>{es ? "Transcripción" : "Transcript"}</span>
+            <button className="toggle" aria-pressed={both} onClick={() => setBoth(!both)}>
+              <span>{both && <Check size={15} />}</span>
+              {es ? "Ambos idiomas" : "Both languages"}
+            </button>
+          </div>
+          <div className="article-body">
+            {paragraphs.map((paragraph, i) => (
+              <div className="phrase" key={i}>
+                <p>{paragraph}</p>
+                {both && paired && <p lang={other}>{translation[i]}</p>}
+              </div>
+            ))}
+            {both && !paired && (
+              <section lang={other}>
+                <h2>{languages[other]}</h2>
+                {translation.map((paragraph, i) => (
+                  <p className="phrase" key={i}>
+                    {paragraph}
+                  </p>
+                ))}
+              </section>
+            )}
+          </div>
+        </>
       )}
-      {captions.map((caption) => (
-        <div className="phrase" key={caption.id}>
-          <p lang={language}>{caption[language]}</p>
-          {both && <p lang={other}>{caption[other]}</p>}
-        </div>
-      ))}
     </article>
   );
 }
 
-export function TalkActions({ transcript, es }: { transcript: Transcript; es: boolean }) {
-  const { getToken } = useAuth();
-  const { code, role, status } = transcript.talk;
-  const owner = role === "owner";
-  const [dialog, setDialog] = useState<"share" | "remove" | null>(null);
-  const [token, setToken] = useState(transcript.shareToken);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [copied, setCopied] = useState(false);
-  if (owner && status !== "ended") return null;
-  const shareLabel = es ? "Compartir" : "Share";
-  const removeLabel = owner
-    ? es
-      ? "Eliminar discurso"
-      : "Delete talk"
-    : es
-      ? "Quitar de mi biblioteca"
-      : "Remove from library";
-  const link = token ? new URL("/share#" + token, window.location.origin).href : "";
-  function close() {
-    if (busy) return;
-    setError("");
-    setCopied(false);
-    setDialog(null);
-  }
-  async function change(action: "share" | "revoke" | "remove" | "copy") {
-    const api = libraryApi(getToken);
-    setBusy(true);
-    setError("");
-    setCopied(false);
+type ViewProps = {
+  transcript: Transcript;
+  language: Language;
+  api: LibraryClient;
+  onSave: (result: Transcript) => void;
+  onRetry: () => void;
+};
+
+export function TalkView({ transcript, language, api, onSave, onRetry }: ViewProps) {
+  const [editing, setEditing] = useState<{ copy: Post; revision: number }>();
+  const [saved, setSaved] = useState(false);
+  const [retry, setRetry] = useState<"idle" | "sending" | "error">("idle");
+  const es = language === "es";
+  const { talk } = transcript;
+  const ended = talk.status === "ended";
+  const owner = talk.role === "owner";
+  const pending = talk.formatting === "pending";
+
+  async function retryFormatting() {
+    if (!api.retry) return;
+    setRetry("sending");
     try {
-      if (action === "share") setToken(await api.share(code));
-      if (action === "revoke") {
-        await api.revoke(code);
-        setToken(null);
-      }
-      if (action === "remove") {
-        await api.remove(code);
-        window.location.replace("/library");
-      }
-      if (action === "copy") {
-        await navigator.clipboard.writeText(link);
-        setCopied(true);
-      }
+      await api.retry(talk.code);
+      setRetry("idle");
+      onRetry();
     } catch {
-      setError(
-        action === "copy"
-          ? es
-            ? "Selecciona el enlace y cópialo."
-            : "Select the link and copy it manually."
-          : es
-            ? "No se pudo guardar el cambio. Vuelve a intentarlo."
-            : "Couldn’t save the change. Please try again.",
-      );
-    } finally {
-      setBusy(false);
+      setRetry("error");
     }
   }
+
+  if (editing) {
+    return (
+      <PostEditor
+        initial={editing.copy}
+        language={language}
+        onCancel={() => setEditing(undefined)}
+        save={async (draft) => {
+          const result = await api.edit(talk.code, editing.revision, draft);
+          onSave(result);
+          setEditing(undefined);
+          setSaved(true);
+          window.scrollTo(0, 0);
+        }}
+      />
+    );
+  }
+
   return (
-    <div className="talk-actions">
-      {owner && (
-        <button className="primary compact" onClick={() => setDialog("share")}>
-          <Share2 />
-          {shareLabel}
-        </button>
+    <>
+      <div className="article-actions">
+        {!ended && (
+          <a href={`/s/${talk.code}`} className="text-link">
+            {es ? "Seguir la sesión" : "Follow session"}
+            <ArrowUpRight size={17} />
+          </a>
+        )}
+        {owner && ended && !pending && (transcript.post || transcript.captions.length > 0) && (
+          <button
+            className="secondary compact"
+            onClick={() => {
+              setSaved(false);
+              setEditing({ copy: readingCopy(transcript), revision: transcript.revision ?? 0 });
+            }}
+          >
+            <PenLine /> {es ? "Editar" : "Edit talk"}
+          </button>
+        )}
+        <TalkActions transcript={transcript} es={es} api={api} />
+      </div>
+      {pending && (
+        <p className="post-status" role="status">
+          {es
+            ? "Preparando el título, el resumen y los párrafos…"
+            : "Preparing the title, summary and paragraphs…"}
+        </p>
       )}
-      <button
-        className={owner ? "icon" : "secondary compact"}
-        onClick={() => setDialog("remove")}
-        aria-label={removeLabel}
-        title={removeLabel}
-      >
-        <Trash2 />
-        {!owner && removeLabel}
-      </button>
-      {dialog === "share" && (
-        <Modal es={es} title={es ? "Compartir discurso" : "Share talk"} close={close}>
-          <p>
-            {es
-              ? "Cualquier persona con el enlace puede leer la transcripción sin una cuenta. Puedes desactivar el enlace cuando quieras."
-              : "Anyone with the link can read the transcript without an account. You can turn off the link at any time."}
-          </p>
-          {error && <p role="alert">{error}</p>}
-          {token ? (
-            <>
-              <input
-                readOnly
-                aria-label={es ? "Enlace de lectura" : "Read-only link"}
-                value={link}
-                onFocus={(e) => e.target.select()}
-              />
-              <button className="primary full" disabled={busy} onClick={() => change("copy")}>
-                {copied ? <Check /> : <Copy />}
-                {copied ? (es ? "Copiado" : "Copied") : es ? "Copiar enlace" : "Copy link"}
-              </button>
-              <button className="return" disabled={busy} onClick={() => change("revoke")}>
-                {es ? "Desactivar enlace" : "Revoke link"}
-              </button>
-              <p className="hint">
-                {es
-                  ? "Quienes guardaron el discurso durante la sesión conservarán el acceso."
-                  : "Readers who saved the talk during the session will keep access."}
-              </p>
-            </>
-          ) : (
-            <button disabled={busy} className="primary full" onClick={() => change("share")}>
-              <Link2 />
-              {es ? "Crear enlace de lectura" : "Create read-only link"}
+      {owner && talk.formatting === "failed" && (
+        <p className="post-status" role="status">
+          {retry === "error"
+            ? es
+              ? "No se pudo iniciar. Espera un minuto y vuelve a intentarlo."
+              : "Couldn’t start formatting. Wait a minute and try again."
+            : es
+              ? "No se pudo dar formato al discurso. Puedes editar la transcripción original."
+              : "Automatic formatting failed. You can still edit the original transcript."}
+          {api.retry && (
+            <button className="return" disabled={retry === "sending"} onClick={retryFormatting}>
+              {es ? "Reintentar formato" : "Retry formatting"}
             </button>
           )}
-        </Modal>
+        </p>
       )}
-      {dialog === "remove" && (
-        <Modal es={es} title={removeLabel} close={close}>
-          <p>
-            {owner
-              ? es
-                ? "Se eliminará la transcripción de todas las bibliotecas y dejarán de funcionar los enlaces compartidos. No se puede deshacer."
-                : "This permanently deletes the transcript from everyone’s library and disables its shared link. This cannot be undone."
-              : es
-                ? "Solo se quitará de tu biblioteca. Una vez finalizada la sesión, no podrás guardarlo de nuevo."
-                : "This only removes the talk from your library. After the session ends you won’t be able to save it again."}
-          </p>
-          {error && <p role="alert">{error}</p>}
-          <button disabled={busy} className="danger full" onClick={() => change("remove")}>
-            {removeLabel}
-          </button>
-          <button disabled={busy} className="return" onClick={close}>
-            {es ? "Cancelar" : "Cancel"}
-          </button>
-        </Modal>
+      {saved && (
+        <p className="post-status" role="status">
+          {es ? "Cambios guardados" : "Changes saved"}
+        </p>
       )}
-    </div>
+      <Article transcript={transcript} language={language} />
+    </>
   );
 }

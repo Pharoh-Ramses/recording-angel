@@ -44,11 +44,11 @@ export function Home(access: Access) {
 
   useEffect(() => {
     setResumeCode(sessionStorage.getItem(key) || "");
-    if (signedIn && new URLSearchParams(window.location.search).has("host")) {
+    if ((signedIn || demo) && new URLSearchParams(window.location.search).has("host")) {
       setDialog("start");
       history.replaceState(null, "", "/");
     }
-  }, [key, signedIn]);
+  }, [key, signedIn, demo]);
 
   useEffect(
     () => () => {
@@ -115,20 +115,20 @@ export function Home(access: Access) {
     <div className="landing">
       <header className="site-header">
         <Brand />
-        <nav className={signedIn ? "signed-in" : undefined}>
+        <nav className={signedIn || demo ? "signed-in" : undefined}>
           <button className="help" onClick={() => setDialog("help")} aria-label={helpLabel}>
             <CircleHelp size={19} />
             <span>{helpLabel}</span>
           </button>
           <LanguageMenu language={language} onChange={setLanguage} />
-          {signedIn && (
+          {(signedIn || demo) && (
             <a
               className="secondary compact library-link"
               href="/library"
-              aria-label={es ? "Mi biblioteca" : "My library"}
+              aria-label={es ? "Mis discursos" : "Dashboard"}
             >
               <BookOpen />
-              <span>{es ? "Mi biblioteca" : "My library"}</span>
+              <span>{es ? "Mis discursos" : "Dashboard"}</span>
             </a>
           )}
           {access.mode === "clerk" &&
@@ -251,8 +251,8 @@ export function Home(access: Access) {
                     ? "Esta demostración usa subtítulos de ejemplo. El micrófono permanecerá apagado."
                     : "This demo uses sample captions. Your microphone stays off."
                   : es
-                    ? "Pide permiso al orador. Groq procesa el audio y la aplicación solo guarda el texto en ambos idiomas hasta que lo elimines. Quien tenga el código puede leer los subtítulos y guardar el discurso en su cuenta durante la sesión."
-                    : "Get the speaker’s permission first. Groq processes the audio. We save only the bilingual transcript until you delete it. Anyone with the code can read live captions and save the talk to their account during the session."}
+                    ? "Pide permiso al orador. Groq procesa el audio. Al terminar, podemos enviar la transcripción a Grok de xAI para crear el título, resumir el discurso y separar los párrafos. Guardamos el texto en ambos idiomas hasta que lo elimines. Quien tenga el código puede leer y guardar el discurso durante la sesión."
+                    : "Get the speaker’s permission. Groq processes audio. After the session, we may send the transcript to xAI’s Grok for a title, summary and paragraph breaks. We keep the bilingual text until you delete it. Anyone with the code can read and save the talk during the session."}
               </p>
               {error && <p role="alert">{error}</p>}
               <button disabled={busy} className="primary full">

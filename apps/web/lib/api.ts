@@ -1,4 +1,12 @@
-import { session, sharedTranscript, shareToken, talk, transcript, type Language } from "@angel/protocol";
+import {
+  session,
+  sharedTranscript,
+  shareToken,
+  talk,
+  transcript,
+  type Language,
+  type Post,
+} from "@angel/protocol";
 
 export type GetToken = () => Promise<string | null>;
 
@@ -52,7 +60,9 @@ export function hostApi(getToken: GetToken) {
   return {
     async create(title: string, source: Language) {
       return session.parse(
-        await (await post("", JSON.stringify({ title, source, saveTranscript: true }))).json(),
+        await (
+          await post("", JSON.stringify({ title, source, saveTranscript: true, formatPost: true }))
+        ).json(),
       );
     },
     async command(code: string, operation: "pause" | "resume" | "end") {
@@ -72,6 +82,14 @@ export function libraryApi(getToken: GetToken) {
     },
     async read(code: string) {
       return transcript.parse(await (await request(`/talks/${code}`, "GET", getToken)).json());
+    },
+    async edit(code: string, revision: number, post: Post) {
+      const payload = JSON.stringify({ revision, post });
+      const response = await request(`/talks/${code}/post`, "POST", getToken, payload);
+      return transcript.parse(await response.json());
+    },
+    async retry(code: string) {
+      await request(`/talks/${code}/retry`, "POST", getToken);
     },
     async save(code: string) {
       await request(`/talks/${code}/save`, "POST", getToken);
@@ -93,3 +111,6 @@ export async function readShared(token: string) {
   if (!shareToken.safeParse(token).success) throw new ApiError(404, "Invalid link.");
   return sharedTranscript.parse(await (await request("/shared/" + token, "GET")).json());
 }
+
+export type LibraryClient = Pick<ReturnType<typeof libraryApi>, "list" | "read" | "edit" | "remove"> &
+  Partial<Pick<ReturnType<typeof libraryApi>, "share" | "revoke" | "retry">>;

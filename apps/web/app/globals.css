@@ -155,7 +155,7 @@ svg {
   min-height: max(100svh, 640px);
   background:
     linear-gradient(170deg, #fffaf1f2 10%, #fff8ed70 44%, transparent 72%),
-    url("/chapel.webp") center/100% 100% no-repeat;
+    url("/salt-lake-temple.webp") center/100% 100% no-repeat;
   overflow: hidden;
 }
 .site-header {
@@ -366,7 +366,7 @@ input.code::placeholder {
   min-height: 100svh;
   background:
     linear-gradient(#fff8ebea, #fffbf5e3),
-    url("/chapel.webp") center bottom/cover fixed;
+    url("/salt-lake-temple.webp") center bottom/cover fixed;
 }
 .workspace .site-header {
   padding: 20px 5vw;
@@ -660,8 +660,8 @@ footer a {
 @media (max-aspect-ratio: 6/5) {
   .landing {
     background:
-      linear-gradient(#fff9ef 0%, #fff9ef 23%, #fff9ef60 52%, transparent 76%),
-      url("/chapel.webp") 75% 100% / auto 78% no-repeat,
+      linear-gradient(#fff9ef 0%, #fff9ef 37%, #fff9ef60 52%, transparent 76%),
+      url("/salt-lake-temple.webp") 92% 100% / auto max(64%, 63vw) no-repeat,
       #fff9ef;
   }
   .hero {
@@ -709,7 +709,7 @@ footer a {
     min-height: max(100svh, 650px);
     background:
       linear-gradient(#fff9ef 0%, #fff8ed 37%, #fff6e8af 47%, transparent 70%),
-      url("/chapel.webp") 79% 100% / auto 64% no-repeat,
+      url("/salt-lake-temple.webp") 92% 100% / auto 64% no-repeat,
       #fff8ed;
   }
   .hero {
@@ -814,10 +814,11 @@ footer a {
     margin-top: 18px;
   }
   .landing {
-    background-image: linear-gradient(#fff9ef 0%, #fff8ed 41%, transparent 72%), url("/chapel.webp");
+    background-image:
+      linear-gradient(#fff9ef 0%, #fff8ed 45%, transparent 72%), url("/salt-lake-temple.webp");
     background-size:
       auto,
-      auto 60%;
+      auto max(56%, 63vw);
   }
 }
 @media (max-width: 380px) {
@@ -849,9 +850,6 @@ footer a {
 }
 
 .library-link,
-.library-back,
-.talk-actions,
-.talk-heading,
 .save-talk a {
   display: inline-flex;
   align-items: center;
@@ -872,138 +870,12 @@ footer a {
 .reader-head h1 {
   clear: both;
 }
-.archive main {
-  width: min(820px, 90%);
-  margin: auto;
-  padding: clamp(36px, 7vh, 76px) 0;
-}
-.archive h1,
-.archive h2 {
-  font: 520 clamp(38px, 5vw, 58px)/1.04 var(--serif);
-  letter-spacing: -0.045em;
-  overflow-wrap: anywhere;
-}
-.archive h2 {
-  font-size: 32px;
-}
-.archive .eyebrow {
-  margin-bottom: 17px;
-}
-.archive h1 + p,
-.archive-notice p {
-  color: var(--muted);
-  margin-top: 12px;
-  line-height: 1.5;
-}
-.archive-notice {
-  padding: 44px 22px;
-  max-width: 560px;
-  margin: 32px auto;
-  text-align: center;
-}
-.archive-notice .compact {
-  margin-top: 22px;
-}
-.library-back {
-  color: var(--blue);
-  font-weight: 600;
-  margin-bottom: 26px;
-}
-.talk-list {
-  margin: 32px 0 0;
-  padding: 0;
-  list-style: none;
-}
-.talk-list li + li {
-  margin-top: 12px;
-}
-.talk-list a {
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  padding: 22px 26px;
-  background: var(--paper);
-  border: 1px solid #dbd9d0;
-  border-radius: 18px;
-}
-.talk-list a:hover {
-  border-color: var(--blue);
-}
-.talk-list span {
-  flex: 1;
-  min-width: 0;
-}
-.talk-list strong {
-  display: block;
-  font: 560 27px/1.2 var(--serif);
-  letter-spacing: -0.035em;
-  overflow-wrap: anywhere;
-}
-.talk-list small {
-  display: block;
-  color: var(--muted);
-  font-size: 14px;
-  margin-top: 6px;
-}
-.talk-icon {
-  display: grid;
-  place-items: center;
-  background: #f7ecd6;
-  color: #8c5d13;
-  width: 46px;
-  height: 46px;
-  border-radius: 50%;
-}
-.talk-heading {
-  display: flex;
-  justify-content: space-between;
-  gap: 20px;
-}
-.talk-actions {
-  flex-shrink: 0;
-}
-.talk-actions .icon {
-  color: #963f36;
-}
-.talk-text {
-  margin-top: 28px;
-  padding: clamp(20px, 4vw, 42px);
-  font-size: clamp(20px, 2.5vw, 23px);
-  line-height: 1.55;
-  overflow-wrap: anywhere;
-}
-.talk-text .reader-controls {
-  padding: 0 0 16px;
-  margin-bottom: 24px;
-}
-.talk-text small {
-  text-align: right;
-  color: var(--muted);
-}
 @media (max-width: 840px) {
   .signed-in .help span {
     display: none;
   }
 }
 @media (max-width: 660px) {
-  .talk-heading {
-    align-items: start;
-    flex-direction: column;
-  }
-  .talk-list a {
-    gap: 12px;
-    padding: 18px 14px;
-  }
-  .talk-list strong {
-    font-size: 23px;
-  }
-  .talk-list small {
-    font-size: 13px;
-  }
-  .talk-icon {
-    width: 35px;
-    height: 35px;
-  }
   .signed-in .library-link span,
   .signed-in .help {
     display: none;
@@ -1011,12 +883,5 @@ footer a {
   .signed-in .library-link {
     padding: 0 9px;
     margin: 0 6px;
-  }
-  .talk-text small {
-    max-width: 100px;
-  }
-  .archive .site-header:has(.cl-userButton-root) .language summary {
-    font-size: 0;
-    gap: 2px;
   }
 }

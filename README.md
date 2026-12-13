@@ -15,8 +15,9 @@ bun run demo
 2. Select **Open listener view** in the host panel. English talks open in Spanish by default.
 3. Choose **Ambos idiomas** to see both languages. Adjust the text size with the plus and minus buttons.
 4. Pause, resume, and end the session in the host tab.
+5. Select **View talk** to try the editor. Open **My talks** to see the dashboard.
 
-Demo mode uses sample captions in memory. It skips Clerk, rejects microphone uploads, and makes no Groq calls. Anyone who knows a demo code can control that demo. Use it only for rehearsals.
+Demo mode uses sample captions and preset titles and summaries. The host tab keeps rehearsals and edits in session storage. Closing the tab clears them. Demo mode skips Clerk, rejects microphone uploads, and makes no Groq or xAI calls. Anyone who knows a demo code can control that demo. Use it only for rehearsals.
 
 To scan a QR code on a phone, connect both devices to the same trusted Wi-Fi network. Replace the example address with your computer's LAN address. Stop the first demo and run the following command.
 
@@ -41,7 +42,23 @@ Open that same address on the host. The QR code uses the address in the host's b
 5. Choose **Start a session** and sign in or create an account. Enter the meeting name and choose the speaker's language.
 6. Get the speaker's permission. Select **Go live** and allow microphone access. Place the microphone near the speaker or use the sound system as the default input.
 7. Share the link with the intended audience. Keep the host tab open and the device awake. After a reload in the same tab, choose **Start a session**, then **Return to** and **Resume**.
-8. Select **End session** to close the link and remove the captions from the database. People who already received text can still read it.
+8. Select **End session** to close the live link. Choose **View talk** to read the saved transcript.
+
+## Review a talk
+
+Open **Dashboard** to find talks you hosted or saved. Filter by **Hosted** or **Saved**, or search meeting names, post titles and summaries in either language.
+
+After a session ends, the host can select **Edit talk**. Use the English and Spanish tabs to correct each version. Leave a blank line between paragraphs. **Save changes** updates both versions for everyone who has access. A second editor must reload if someone saved a newer version.
+
+Listeners who sign in and select **Save talk** during a session keep read access. Only the host can create or revoke a read-only link after the session ends. Revoking a link leaves saved readers' access intact. **Delete talk** removes the post, original captions, and reader access, and disables the link.
+
+## Enable automatic formatting
+
+Set `GROK_API_KEY` to your xAI API key in `apps/api/.env.local` or on the Railway API service. Keep `GROQ_API_KEY` for live captions and translation. Keep both keys off the web service. Restart the API before starting a new session.
+
+When a new session ends or expires, the API sends the numbered source captions to [Grok 4.3](https://docs.grok.com/developers/models/grok-4.3) through the xAI Responses API with low reasoning effort and `store: false`. The model returns titles and summaries in both languages and a list of paragraph breaks. The API builds the paragraphs from the original caption pairs. It skips empty sessions and never sends historical talks for automatic formatting.
+
+Without a key, or if formatting fails, the host can still read and edit the transcript. After a failed request, the host can choose **Retry formatting** once per minute until a post is saved. The API processes one talk at a time and resumes interrupted work on restart. A restart during a request can incur a second charge.
 
 ## Run for a congregation
 
@@ -62,9 +79,11 @@ The pilot uses a dynamic Railway Website named `recording-angel-org` for [record
 | Web     | `RAILWAY_DOCKERFILE_PATH=apps/web/Dockerfile`, `PORT=3000`, `NEXT_PUBLIC_API_URL` with the API origin, `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` |
 | API     | `RAILWAY_DOCKERFILE_PATH=apps/api/Dockerfile`, `PORT=3001`, `WEB_ORIGIN` with the web origin, `CLERK_SECRET_KEY`, `GROQ_API_KEY`                               |
 
-Mount a persistent volume at `/data` on the API. Its container defaults to `TURSO_DATABASE_URL=file:/data/angel.db`. For hosted Turso, omit the volume and set the remote URL and token described above. Keep a single API replica. Schedule API deployments between meetings because they disconnect listeners and interrupt uploads.
+Mount a persistent volume at `/data` on the API. Its container defaults to `TURSO_DATABASE_URL=file:/data/angel.db`. For hosted Turso, omit the volume and set the remote URL and token described above. Keep a single API replica. Set `GROK_API_KEY` on the API to enable automatic formatting.
 
-Deploy both services from the root. Rebuild the web service whenever a `NEXT_PUBLIC_` variable changes. Check `/health` on the API, open the web domain, sign in as a host and scan a new QR code from another device.
+Every push to `main`, including a merged pull request, starts [Deploy to Railway](.github/workflows/deploy.yml). Merge between meetings because restarting the API disconnects listeners and interrupts uploads. GitHub Actions runs type checks and tests, deploys the API, checks `/health`, then deploys the web app and checks `/library`. Both services build from the repository root. Rebuild the web service whenever a `NEXT_PUBLIC_` variable changes.
+
+Restrict the GitHub `production` environment to the `main` branch. Store a Railway project token scoped to this project's production environment there as `RAILWAY_TOKEN`. Keep application secrets in Railway. Leave Railway's GitHub autodeploys off to avoid duplicate releases. To retry a failed deployment, rerun the workflow for the latest commit on `main`.
 
 The original `recording-angel` service serves only [the static redirect](deploy/redirect/_redirects) for `www` and older Railway links. Deploy that Website from `deploy/redirect` without environment secrets. The API accepts the canonical origin `https://recordingangel.org`. Keep the two Railway routing records and their ownership TXT records in Spaceship.
 
@@ -74,7 +93,7 @@ The [Railway Free plan](https://docs.railway.com/pricing/free-plan) puts idle se
 
 The browser splits microphone input at pauses after four seconds, or after ten seconds of continuous speech. It skips silence and sends mono 16 kHz WAV clips to the API. The service uses [Groq Whisper Large V3 Turbo](https://console.groq.com/docs/speech-to-text) for transcription and [GPT-OSS 120B](https://console.groq.com/docs/model/openai/gpt-oss-120b) on Groq for translation. It sends the same pair of captions to every listener. The server's Groq account pays once per clip regardless of the audience size. Processing and network time add to the clip length.
 
-The app sends audio and text to Groq. It does not save audio files. It keeps the last 50 caption pairs in SQLite for reconnects. Sessions expire after 20 minutes without an upload or status change, or after three hours total. The API clears captions on end or expiry and removes ended session records after an hour. If the API is offline, it runs cleanup at the next startup.
+The app sends audio and text to Groq. It does not save audio files. Listeners who reconnect receive the last 50 caption pairs. Sessions expire after 20 minutes without an upload or status change, or after three hours total. The live code stops serving captions on end or expiry. SQLite keeps the full bilingual recording and its post until the host deletes the talk.
 
 The default limits are three active sessions per host, 1,800 clip requests per host per UTC day, and 12,000 across the service. These guards limit request counts. Set a separate budget with your provider.
 
@@ -88,6 +107,6 @@ bunx playwright install chromium
 bun run test:e2e
 ```
 
-If Chromium is already installed, skip the download and set `CHROMIUM_PATH` to the executable. Stop other processes on ports 3000 and 3001 before starting the browser tests. The tests start their own demo, decode the QR image, and exercise guest access, reconnection, meeting controls, and microphone cleanup. The API tests use local SQLite, signed test tokens, and local substitutes for Clerk's key service and Groq. They do not use paid services.
+If Chromium is already installed, skip the download and set `CHROMIUM_PATH` to the executable. Stop other processes on ports 3000 and 3001 before starting the browser tests. The tests start their own demo, decode the QR image, and exercise guest access, reconnection, meeting controls, microphone cleanup, the dashboard, and editing. The API tests use local SQLite, signed test tokens, and local substitutes for Clerk's key service, Groq, and xAI. They do not use paid services.
 
 To test a running demo, set `DEMO_URL` to its web origin. The browser tests expect both services in demo mode.

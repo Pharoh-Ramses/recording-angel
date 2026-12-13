@@ -1,6 +1,7 @@
 import { verifyToken } from "@clerk/backend";
 import { createClient } from "@libsql/client";
 import { groqProvider } from "./audio";
+import { grokFormatter } from "./formatter";
 import { startApi } from "./server";
 import { openStore } from "./store";
 
@@ -28,6 +29,7 @@ async function startFromEnv(env: NodeJS.ProcessEnv) {
 
   const clerkKey = env.CLERK_SECRET_KEY?.trim();
   const groqKey = env.GROQ_API_KEY?.trim();
+  const grokKey = env.GROK_API_KEY?.trim();
   if (!clerkKey || !groqKey) throw new Error("CLERK_SECRET_KEY and GROQ_API_KEY are required in live mode.");
   const databaseUrl = env.TURSO_DATABASE_URL?.trim() || "file:local.db";
   const authToken = env.TURSO_AUTH_TOKEN?.trim();
@@ -44,6 +46,7 @@ async function startFromEnv(env: NodeJS.ProcessEnv) {
         demo: false,
         store,
         provider: groqProvider(groqKey),
+        formatPost: grokKey ? grokFormatter(grokKey) : undefined,
         verifyOwner: clerkOwnerVerifier(clerkKey, webOrigin),
       },
     });
