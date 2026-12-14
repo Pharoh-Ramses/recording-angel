@@ -1,6 +1,7 @@
 import { createSession, postEdit, sessionCode, type Session } from "@angel/protocol";
 import { HttpError, mediaType, readBody } from "./http";
 import { createRooms, type Mode } from "./rooms";
+import { recordingSocket } from "./stream";
 
 const CONTROL = { pause: "paused", resume: "live", end: "ended" } as const satisfies Record<
   string,
@@ -19,6 +20,8 @@ const MAX_POST_JSON_BYTES = 6_010_000;
 type SocketData = {
   code: string;
   host: boolean;
+  stream: boolean;
+  writer?: ReturnType<typeof recordingSocket>;
   detach?: () => void;
 };
 
@@ -36,11 +39,13 @@ export async function startApi(options: { port: number; webOrigin: string; mode:
   const { mode, webOrigin } = options;
   const now = options.now ?? Date.now;
   const rooms = await createRooms(mode, now);
-  async function verifiedUser(request: Request) {
-    const token = /^Bearer (\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
+  async function verify(token?: string) {
     if (!token) return null;
     if (mode.demo) return token === "demo" ? "demo" : null;
     return token === "demo" ? null : mode.verifyOwner(token);
+  }
+  function verifiedUser(request: Request) {
+    return verify(/^Bearer (\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1]);
   }
 
   let server: Bun.Server<SocketData>;
@@ -142,17 +147,18 @@ export async function startApi(options: { port: number; webOrigin: string; mode:
             return new Response(null, { status: 204, headers });
           }
 
-          const route = /^\/sessions\/([^/]+)\/(ws|pause|resume|end|audio)$/.exec(url.pathname);
+          const route = /^\/sessions\/([^/]+)\/(ws|stream|pause|resume|end|audio)$/.exec(url.pathname);
           const code = sessionCode.safeParse(route?.[1]);
           const action = route?.[2];
           const isCreate = url.pathname === "/sessions";
 
-          if (request.method === "GET" && action === "ws") {
+          if (request.method === "GET" && (action === "ws" || action === "stream")) {
             if (
               server.upgrade(request, {
                 data: {
                   code: code.success ? code.data : "",
                   host: url.searchParams.get("host") === "1",
+                  stream: action === "stream",
                 },
               })
             )
@@ -160,7 +166,7 @@ export async function startApi(options: { port: number; webOrigin: string; mode:
             throw new HttpError(426, "Expected a WebSocket upgrade.");
           }
 
-          if (!isCreate && (!code.success || action === "ws")) {
+          if (!isCreate && (!code.success || action === "ws" || action === "stream")) {
             throw new HttpError(404, "Route not found.");
           }
           if (request.method === "OPTIONS") {
@@ -183,7 +189,10 @@ export async function startApi(options: { port: number; webOrigin: string; mode:
             const input = createSession.safeParse(await readJson(request, 4096));
             if (!input.success)
               throw new HttpError(400, "Expected a title and two different supported languages.");
-            const { title, source, target, saveTranscript, formatPost } = input.data;
+            const { title, source, target, saveTranscript, formatPost, recordAudio } = input.data;
+            if (!mode.demo && mode.streaming && (!recordAudio || !formatPost || !saveTranscript)) {
+              throw new HttpError(409, "Refresh the page to review audio recording before going live.");
+            }
             if (!mode.demo && !saveTranscript) {
               throw new HttpError(
                 409,
@@ -210,16 +219,25 @@ export async function startApi(options: { port: number; webOrigin: string; mode:
           if (error instanceof HttpError) {
             return Response.json({ error: error.message }, { status: error.status, headers });
           }
-          console.error("API request failed:", error instanceof Error ? error.message : "Unknown error");
+          console.error("API request failed.");
           return Response.json({ error: "Internal server error." }, { status: 500, headers });
         }
       },
       websocket: {
-        maxPayloadLength: 1024,
+        maxPayloadLength: 9 * 1024,
         backpressureLimit: 512 * 1024,
         closeOnBackpressureLimit: true,
         open(ws) {
           const { code, host } = ws.data;
+          if (ws.data.stream) {
+            ws.data.writer = recordingSocket(ws, async ({ token, captureId, attempt }, fail) => {
+              const user = await verify(token);
+              if (!user) throw new HttpError(401, "Valid host authorization is required.");
+              if (ws.readyState !== WebSocket.OPEN) throw new HttpError(408, "Connection closed.");
+              return rooms.stream(rooms.owned(code, user), { captureId, attempt }, fail);
+            });
+            return;
+          }
           ws.data.detach = rooms.attach(code, {
             host,
             send: (event) => {
@@ -228,22 +246,24 @@ export async function startApi(options: { port: number; webOrigin: string; mode:
             close: (code, reason) => ws.close(code, reason),
           });
         },
-        message(ws) {
+        message(ws, data) {
+          if (ws.data.writer) return ws.data.writer.message(data);
           ws.close(1008, "This connection is read only.");
         },
         close(ws) {
+          ws.data.writer?.close();
           ws.data.detach?.();
         },
       },
     });
   } catch (error) {
-    rooms.stop();
+    await rooms.stop();
     throw error;
   }
   return {
     server,
     async stop() {
-      rooms.stop();
+      await rooms.stop();
       await server.stop(true);
       if (!mode.demo) mode.store.close();
     },

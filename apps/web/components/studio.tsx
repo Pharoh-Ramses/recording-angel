@@ -5,6 +5,7 @@ import { languages, type Session } from "@angel/protocol";
 import type { HostApi } from "@/lib/api";
 import { saveRehearsal } from "@/lib/demo-library";
 import { openMicrophone, type Microphone } from "@/lib/microphone";
+import { readerText } from "@/lib/reader-text";
 import { useRoom } from "@/lib/use-room";
 import { AudioActivity, ListenerCount } from "./activity";
 import { Brand, Modal } from "./common";
@@ -20,6 +21,8 @@ type StudioProps = {
   error: string;
   setError: (value: string) => void;
   interrupt: (message: string) => void;
+  reconnecting: boolean;
+  setReconnecting: (value: boolean) => void;
   onFinish: () => void;
 };
 
@@ -33,6 +36,8 @@ export function Studio({
   error,
   setError,
   interrupt,
+  reconnecting,
+  setReconnecting,
   onFinish,
 }: StudioProps) {
   const { code, demo, source, target, title } = session;
@@ -76,12 +81,12 @@ export function Studio({
       if (operation === "resume") {
         if (!demo) {
           level.current = 0;
-          mic.current = await openMicrophone(api, setLevel, interrupt);
+          mic.current = await openMicrophone(api, setLevel, interrupt, setReconnecting);
         }
-        await api.command(code, operation);
-        mic.current?.connect(code);
+        const resumed = await api.command(code, operation);
+        mic.current?.connect(resumed);
       } else {
-        await mic.current?.stop();
+        if (mic.current && !(await mic.current.stop())) return;
         mic.current = null;
         await api.command(code, operation);
         if (operation === "end") {
@@ -113,6 +118,12 @@ export function Studio({
   }
 
   const transcribing = connection === "online" && room?.transcribing;
+  const interruption =
+    error ||
+    (reconnecting &&
+      (es
+        ? "Reconectando el micrófono. El audio se guarda temporalmente en este dispositivo."
+        : "Reconnecting the microphone. Audio is buffering on this device."));
   const activity = !paused && (connection === "online" || !demo) && (
     <AudioActivity level={level} es={es} demo={demo} transcribing={transcribing} />
   );
@@ -153,6 +164,13 @@ export function Studio({
                   ? "La transcripción se guardó en Mis reuniones."
                   : "Your transcript is on your dashboard."}
           </p>
+          {session.stream && (
+            <p>
+              {es
+                ? "Volveremos a transcribir el audio completo para preparar la versión final. Mientras tanto, puedes leer los subtítulos guardados."
+                : "We’ll transcribe the full recording again for the final version. You can read the saved captions in the meantime."}
+            </p>
+          )}
           {(!demo || savedDemo) && (
             <a className="primary compact library-link" href={`/library/${code}`}>
               {es ? "Ver transcripción" : "View transcript"} <ArrowRight />
@@ -184,7 +202,7 @@ export function Studio({
               </button>
             </div>
           </div>
-          {error && <p role="alert">{error}</p>}
+          {interruption && !dialog && <p role="alert">{interruption}</p>}
           <div className="studio-panels">
             <aside className="panel share">
               <button className="expand" onClick={() => setDialog("share")}>
@@ -216,23 +234,15 @@ export function Studio({
                 </span>
                 {dialog !== "share" && activity}
               </div>
-              <Captions
-                captions={room?.captions || []}
-                language={target}
-                other={source}
-                both
-                size={24}
-                locale={locale}
-                paused={paused}
-                transcribing={transcribing}
-                host
-              />
+              <Captions room={room} language={source} both size={24} locale={locale} paused={paused} />
             </section>
           </div>
         </main>
       )}
       {!finished && dialog === "share" && (
         <Modal title={shareTitle} wide close={() => setDialog(null)} es={es}>
+          {interruption && <p role="alert">{interruption}</p>}
+          {room?.warning && <p role="alert">{readerText[locale][room.warning]}</p>}
           {shareCode}
           <div className="share-feedback">
             {listeners}
@@ -248,6 +258,7 @@ export function Studio({
           }}
           es={es}
         >
+          {interruption && <p role="alert">{interruption}</p>}
           <p>
             {es
               ? "Los subtítulos se detendrán para todos y el enlace dejará de funcionar."

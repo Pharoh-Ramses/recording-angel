@@ -38,6 +38,7 @@ export const createSession = z.preprocess(
   meeting.safeExtend({
     saveTranscript: z.literal(true).optional(),
     formatPost: z.literal(true).optional(),
+    recordAudio: z.literal(true).optional(),
   }),
 );
 const status = z.enum(["live", "paused", "ended"]);
@@ -48,6 +49,7 @@ export const session = z.preprocess(
     status,
     demo: z.boolean(),
     startedAt: z.number(),
+    stream: z.literal(true).optional(),
   }),
 );
 
@@ -88,28 +90,52 @@ export const sharedTranscript = z.object({
 });
 export const transcript = sharedTranscript.extend({
   talk,
+  audioRetryUntil: z.number().optional(),
   shareToken: shareToken.nullable(),
   revision: revision.optional(),
 });
 export type Talk = z.infer<typeof talk>;
 export type Transcript = z.infer<typeof transcript>;
 export type SharedTranscript = z.infer<typeof sharedTranscript>;
-const transcribing = z.boolean().optional();
+const activity = {
+  transcribing: z.boolean().optional(),
+  draft: z.string().optional(),
+  warning: z.enum(["transcription", "translation"]).optional(),
+};
 export const event = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("snapshot"),
     session,
     captions: z.array(caption),
     listeners: z.number(),
-    transcribing,
+    ...activity,
   }),
   z.object({ type: z.literal("caption"), caption }),
-  z.object({ type: z.literal("status"), status, transcribing }),
+  z.object({ type: z.literal("status"), status, ...activity }),
   z.object({ type: z.literal("listeners"), listeners: z.number() }),
 ]);
 export type Session = z.infer<typeof session>;
 export type Caption = z.infer<typeof caption>;
 export type SessionEvent = z.infer<typeof event>;
+
+export const recordingCommand = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("start"),
+    token: z.string().min(1).max(8192),
+    captureId: z.uuid(),
+    attempt: z.number().int().positive(),
+  }),
+  z.strictObject({ type: z.literal("finish") }),
+]);
+export type RecordingStart = Extract<z.infer<typeof recordingCommand>, { type: "start" }>;
+const offset = z.number().int().nonnegative().max(345_600_000).multipleOf(2);
+export const recordingReply = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("ready"), offset }),
+  z.object({ type: z.literal("ack"), offset }),
+  z.object({ type: z.literal("finished"), offset }),
+  z.object({ type: z.literal("error"), message: z.string() }),
+]);
+export type RecordingReply = z.infer<typeof recordingReply>;
 
 // Both languages use the same paragraph boundaries, but not the same word spacing.
 export function captionBody(

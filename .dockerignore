@@ -3,6 +3,8 @@
 **/.env*
 **/node_modules
 **/*.db*
+**/.recordings
+**/*.pcm
 **/.next
 **/.turbo
 **/.vercel

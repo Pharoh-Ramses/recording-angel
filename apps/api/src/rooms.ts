@@ -1,8 +1,19 @@
-import type { Caption, Session, SessionEvent, Language } from "@angel/protocol";
+import {
+  captionBody,
+  type Caption,
+  type Session,
+  type SessionEvent,
+  type RecordingStart,
+  type Language,
+  type LanguagePair,
+} from "@angel/protocol";
 import { readWav, type AudioProvider } from "./audio";
+import type { Rebuild } from "./batch";
+import { grokStream } from "./grok";
 import { HttpError } from "./http";
 import { startPosts, type PostFormatter } from "./posts";
 import { CAPTION_LIMIT, ENDED_RETENTION_MS, type Store, type StoredRoom } from "./store";
+import { openRecording } from "./stream";
 
 const IDLE_MS = 20 * 60_000;
 const LIFETIME_MS = 3 * 60 * 60_000;
@@ -19,6 +30,8 @@ type Peer = {
   close: (code: number, reason: string) => void;
 };
 
+type Connection = Pick<RecordingStart, "captureId" | "attempt">;
+
 type Room = StoredRoom & {
   peers: Set<Peer>;
   listeners: number;
@@ -26,8 +39,24 @@ type Room = StoredRoom & {
   mutations: Promise<unknown>;
   uploads: Promise<unknown>;
   pendingAudio: number;
-  transcribing: boolean;
+  activity: Pick<Extract<SessionEvent, { type: "status" }>, "transcribing" | "draft" | "warning">;
+  recording?: Connection & { release: () => Promise<void> };
+  speech?: ReturnType<typeof grokStream>;
+  disconnected?: ReturnType<typeof setTimeout>;
+  translations: Promise<unknown>;
+  pendingTranslations: number;
+  translationGap: number;
+  translation: AbortController;
   demoTimer?: ReturnType<typeof setTimeout>;
+};
+
+type Streaming = {
+  directory: string;
+  key: string;
+  keyterms?: string[];
+  url?: string;
+  translate: (text: string, pair: LanguagePair, signal: AbortSignal, context?: string) => Promise<string>;
+  rebuild: Rebuild;
 };
 
 export type Mode =
@@ -37,6 +66,8 @@ export type Mode =
       store: Store;
       provider: AudioProvider;
       formatPost?: PostFormatter;
+      streaming?: Streaming;
+      recordingDirectory?: string;
       verifyOwner: (token: string) => Promise<string | null>;
     };
 
@@ -53,7 +84,14 @@ export async function createRooms(mode: Mode, now: () => number) {
       rooms.set(stored.session.code, runtimeRoom(stored));
     }
   }
-  const posts = !mode.demo && mode.formatPost ? startPosts(mode.store, mode.formatPost) : undefined;
+  const posts = mode.demo
+    ? undefined
+    : startPosts(
+        mode.store,
+        mode.formatPost,
+        mode.streaming ?? (mode.recordingDirectory ? { directory: mode.recordingDirectory } : undefined),
+        now,
+      );
 
   function expireAt(session: Session, time: number) {
     return Math.min(time + IDLE_MS, session.startedAt + LIFETIME_MS);
@@ -69,6 +107,95 @@ export async function createRooms(mode: Mode, now: () => number) {
     publish(room, { type: "caption", caption });
   }
 
+  function activity(room: Room, change: Room["activity"]) {
+    room.activity = { ...room.activity, ...change };
+    publish(room, { type: "status", status: room.session.status, ...room.activity });
+  }
+
+  function updateWarning(room: Room, interrupted = room.activity.warning === "transcription") {
+    const warning = interrupted ? "transcription" : room.translationGap ? "translation" : undefined;
+    if (room.activity.warning !== warning) activity(room, { warning });
+  }
+
+  async function saveCaption(room: Room, store: Store, phase: AbortSignal, text: Omit<Caption, "id"> | null) {
+    assertLive(room, phase);
+    const expiresAt = expireAt(room.session, now());
+    const caption = text && { ...text, id: (room.captions.at(-1)?.id ?? 0) + 1 };
+    await persistDeadline(room, expiresAt, async () => {
+      if (!(await store.saveCaption(room.session, expiresAt, caption))) {
+        throw new HttpError(409, "Session is no longer live.");
+      }
+    });
+    if (caption) addCaption(room, caption);
+    return caption;
+  }
+
+  function liveSpeech(room: Room, store: Store, options: Streaming) {
+    const { code, source, target } = room.session;
+    const phase = room.phase.signal;
+    const { signal } = room.translation;
+
+    function translate(caption: Caption, context: string) {
+      function missed() {
+        room.translationGap = Math.max(room.translationGap, caption.id);
+        updateWarning(room);
+      }
+      if (room.pendingTranslations >= 12) return missed();
+      room.pendingTranslations++;
+      void queue(room, "translations", async () => {
+        try {
+          if (signal.aborted) return;
+          const timeout = AbortSignal.any([signal, AbortSignal.timeout(12_000)]);
+          const result = await options.translate(caption[source]!, room.session, timeout, context);
+          timeout.throwIfAborted();
+          await store.translateCaption(code, caption.id, result);
+          if (signal.aborted || !room.captions.includes(caption)) return;
+          caption[target] = result;
+          publish(room, { type: "caption", caption });
+          if (caption.id > room.translationGap) room.translationGap = 0;
+          updateWarning(room);
+        } catch {
+          if (!signal.aborted) missed();
+        } finally {
+          room.pendingTranslations--;
+        }
+      });
+    }
+
+    return grokStream(options, source, {
+      draft(text) {
+        void queue(room, "mutations", async () => {
+          if (!phase.aborted && text !== (room.activity.draft ?? "")) {
+            activity(room, { draft: text || undefined, transcribing: !!text });
+          }
+        });
+      },
+      warning: (failed) => updateWarning(room, failed),
+      commit(text) {
+        if (room.pendingAudio >= MAX_PENDING_AUDIO) return updateWarning(room, true);
+        room.pendingAudio++;
+        void queue(room, "mutations", async () => {
+          try {
+            const context = captionBody(room.captions.slice(-3), source, () => false).slice(-600);
+            const caption = await saveCaption(room, store, phase, { [source]: text, [target]: "" });
+            if (caption && !phase.aborted) translate(caption, context);
+          } catch {
+            if (!phase.aborted) updateWarning(room, true);
+          } finally {
+            room.pendingAudio--;
+          }
+        });
+      },
+    });
+  }
+
+  function stopSpeech(room: Room) {
+    clearTimeout(room.disconnected);
+    room.speech?.close();
+    room.speech = undefined;
+    if (room.activity.draft) activity(room, { draft: undefined, transcribing: false });
+  }
+
   function scheduleDemo(room: Room, delay = 400) {
     room.demoTimer = setTimeout(() => {
       if (stopped || room.session.status !== "live" || now() >= room.expiresAt) return;
@@ -80,6 +207,18 @@ export async function createRooms(mode: Mode, now: () => number) {
     }, delay);
   }
 
+  async function persistDeadline(room: Room, expiresAt: number, write: () => Promise<void>) {
+    const previous = room.expiresAt;
+    room.expiresAt = Math.max(previous, expiresAt);
+    try {
+      await write();
+      room.expiresAt = expiresAt;
+    } catch (error) {
+      room.expiresAt = previous;
+      throw error;
+    }
+  }
+
   async function setStatus(room: Room, status: Session["status"]) {
     const time = now();
     const expiresAt =
@@ -88,15 +227,18 @@ export async function createRooms(mode: Mode, now: () => number) {
         : room.session.demo
           ? room.expiresAt
           : expireAt(room.session, time);
-    if (!mode.demo) await mode.store.status(room.session.code, status, expiresAt);
+    if (mode.demo) room.expiresAt = expiresAt;
+    else
+      await persistDeadline(room, expiresAt, () => mode.store.status(room.session.code, status, expiresAt));
 
     room.phase.abort();
-    room.transcribing = false;
+    stopSpeech(room);
+    room.activity = {};
     clearTimeout(room.demoTimer);
     room.phase = new AbortController();
     room.session = { ...room.session, status };
-    room.expiresAt = expiresAt;
     if (status === "ended") {
+      room.translation.abort();
       room.captions.length = 0;
       posts?.wake();
     }
@@ -139,9 +281,9 @@ export async function createRooms(mode: Mode, now: () => number) {
     }
     if (!mode.demo && needsPrune) {
       needsPrune = false;
-      void mode.store.prune(time).catch((error) => {
+      void mode.store.prune(time).catch(() => {
         needsPrune = true;
-        logFailure(error);
+        logFailure();
       });
     }
   }, 15_000);
@@ -149,7 +291,7 @@ export async function createRooms(mode: Mode, now: () => number) {
 
   return {
     async retryPost(code: string, userId: string) {
-      if (mode.demo || !posts) throw new HttpError(503, "Formatting is unavailable.");
+      if (mode.demo || !mode.formatPost || !posts) throw new HttpError(503, "Formatting is unavailable.");
       if (!(await mode.store.retryPost(code, userId, now()))) {
         throw new HttpError(404, "No failed post available to retry.");
       }
@@ -203,13 +345,19 @@ export async function createRooms(mode: Mode, now: () => number) {
           ).join("");
           if (rooms.has(code)) continue;
           const session: Session = { ...input, code, status: "live", demo: mode.demo, startedAt };
+          if (!mode.demo && mode.streaming) session.stream = true;
           const room = runtimeRoom({
             session,
+            recordingId: session.stream ? crypto.randomUUID() : undefined,
             ownerId,
             expiresAt: expireAt(session, startedAt),
             captions: [],
           });
-          if (!mode.demo && !(await mode.store.create(room, Boolean(posts && formatPost)))) continue;
+          if (
+            !mode.demo &&
+            !(await mode.store.create(room, Boolean(session.stream || (mode.formatPost && formatPost))))
+          )
+            continue;
           rooms.set(code, room);
           if (mode.demo) scheduleDemo(room);
           return session;
@@ -246,7 +394,7 @@ export async function createRooms(mode: Mode, now: () => number) {
         session: room.session,
         captions: room.captions,
         listeners: room.listeners,
-        ...(room.transcribing && { transcribing: true }),
+        ...room.activity,
       });
       if (!peer.host) {
         for (const other of room.peers) {
@@ -279,8 +427,89 @@ export async function createRooms(mode: Mode, now: () => number) {
       });
     },
 
+    async stream(room: Room, connection: Connection, fail: (error: unknown) => void) {
+      if (mode.demo || !mode.streaming || !room.session.stream || !room.recordingId) {
+        throw new HttpError(409, "Recording is not available for this session.");
+      }
+      const { store, streaming } = mode;
+      const { recordingId } = room;
+      const phase = room.phase.signal;
+      if (room.recording?.captureId === connection.captureId) {
+        if (room.recording.attempt >= connection.attempt) throw new HttpError(409, "Outdated connection.");
+        await room.recording.release();
+      }
+      const released = Promise.withResolvers<void>();
+      const recording = {
+        ...connection,
+        release() {
+          fail(new HttpError(409, "The microphone reconnected."));
+          return released.promise;
+        },
+      };
+      const file = await queue(room, "mutations", async () => {
+        assertLive(room, phase);
+        if (room.recording) throw new HttpError(409, "Another host is recording.");
+        const file = await openRecording(streaming.directory, recordingId, async () => {
+          if (!(await store.reserveGroqRequest(now(), room.ownerId))) {
+            throw new HttpError(429, "Daily audio limit reached.");
+          }
+          await saveCaption(room, store, phase, null);
+        });
+        if (phase.aborted) {
+          await file.close();
+          phase.throwIfAborted();
+        }
+        clearTimeout(room.disconnected);
+        room.recording = recording;
+        return file;
+      });
+      const abort = () => {
+        if (stopped) void close().catch(logFailure);
+        else fail(new HttpError(409, "Session is no longer live."));
+      };
+      phase.addEventListener("abort", abort, { once: true });
+      function close() {
+        phase.removeEventListener("abort", abort);
+        return queue(room, "mutations", async () => {
+          if (room.recording !== recording) return;
+          room.recording = undefined;
+          if (room.speech) room.disconnected = setTimeout(() => stopSpeech(room), 10_000);
+          await file.close().finally(released.resolve);
+        });
+      }
+      return {
+        offset: file.offset,
+        write(frame: Buffer) {
+          return queue(room, "mutations", async () => {
+            assertLive(room, phase);
+            const pcm = await file.write(frame);
+            if (!phase.aborted) {
+              room.speech ??= liveSpeech(room, store, streaming);
+              room.speech.send(pcm);
+            }
+            return file.offset;
+          });
+        },
+        async finish() {
+          try {
+            await room.mutations;
+            await room.speech?.finish();
+            stopSpeech(room);
+            await room.mutations;
+            if (room.pendingTranslations && !phase.aborted)
+              await Promise.race([room.translations, Bun.sleep(1000)]);
+            return file.offset;
+          } finally {
+            await close();
+          }
+        },
+        close: () => void close().catch(logFailure),
+      };
+    },
+
     async upload(room: Room, request: Request) {
       if (mode.demo) throw new HttpError(409, "Demo sessions do not accept audio.");
+      if (room.session.stream) throw new HttpError(409, "This session requires streaming audio.");
       const { store, provider } = mode;
       const phase = room.phase.signal;
       assertLive(room, phase);
@@ -298,31 +527,22 @@ export async function createRooms(mode: Mode, now: () => number) {
             throw new HttpError(429, "Daily audio limit reached.");
           }
           assertLive(room, phase);
-          room.transcribing = true;
+          room.activity = { transcribing: true };
           publish(room, { type: "status", status: "live", transcribing: true });
           let text: Awaited<ReturnType<AudioProvider>>;
           try {
             text = await provider(wav, room.session, phase);
-          } catch (error) {
+          } catch {
             assertLive(room, phase);
-            logFailure(error);
+            logFailure();
             throw new HttpError(502, "Audio processing failed.");
           } finally {
             if (!phase.aborted) {
-              room.transcribing = false;
+              room.activity = {};
               publish(room, { type: "status", status: "live", transcribing: false });
             }
           }
-          await queue(room, "mutations", async () => {
-            assertLive(room, phase);
-            const expiresAt = expireAt(room.session, now());
-            const caption = text && { ...text, id: (room.captions.at(-1)?.id ?? 0) + 1 };
-            if (!(await store.saveCaption(room.session, expiresAt, caption))) {
-              throw new HttpError(409, "Session is no longer live for this upload.");
-            }
-            room.expiresAt = expiresAt;
-            if (caption) addCaption(room, caption);
-          });
+          await queue(room, "mutations", () => saveCaption(room, store, phase, text));
         });
       } finally {
         room.pendingAudio--;
@@ -330,14 +550,17 @@ export async function createRooms(mode: Mode, now: () => number) {
       }
     },
 
-    stop() {
+    async stop() {
       stopped = true;
       posts?.stop();
       clearInterval(sweep);
       for (const room of rooms.values()) {
         clearTimeout(room.demoTimer);
         room.phase.abort();
+        room.translation.abort();
+        stopSpeech(room);
       }
+      await Promise.all([...rooms.values()].map((room) => room.mutations));
     },
   };
 }
@@ -351,18 +574,22 @@ function runtimeRoom(stored: StoredRoom): Room {
     mutations: Promise.resolve(),
     uploads: Promise.resolve(),
     pendingAudio: 0,
-    transcribing: false,
+    activity: {},
+    translations: Promise.resolve(),
+    pendingTranslations: 0,
+    translationGap: 0,
+    translation: new AbortController(),
   };
 }
 
-function queue<T>(room: Room, key: "mutations" | "uploads", operation: () => Promise<T>) {
+function queue<T>(room: Room, key: "mutations" | "uploads" | "translations", operation: () => Promise<T>) {
   const result = room[key].then(operation);
   room[key] = result.catch(() => {});
   return result;
 }
 
-function logFailure(error: unknown) {
-  console.error("Room operation failed:", error instanceof Error ? error.message : "Unknown error");
+function logFailure() {
+  console.error("Room operation failed.");
 }
 
 const DEMO_CAPTIONS = [

@@ -1,35 +1,20 @@
-import { createSegmenter, wav, wavRate } from "./audio";
+import { frameSamples, wavRate } from "./audio";
 
 type Options = {
-  onChunk: (wav: Blob) => void;
+  onFrame: (frame: Float32Array) => void;
   onError: (message: string) => void;
-  onLevel: (level: number) => void;
 };
 
-async function encode(samples: Float32Array<ArrayBuffer>, rate: number) {
-  if (rate === wavRate) return wav(samples);
-  const output = new OfflineAudioContext(
-    1,
-    Math.max(1, Math.round((samples.length * wavRate) / rate)),
-    wavRate,
-  );
-  const source = output.createBufferSource();
-  source.buffer = output.createBuffer(1, samples.length, rate);
-  source.buffer.copyToChannel(samples, 0);
-  source.connect(output.destination);
-  source.start();
-  const audio = await output.startRendering();
-  return wav(audio.getChannelData(0));
-}
-
-export async function startCapture({ onChunk, onError, onLevel }: Options) {
+export async function startCapture({ onFrame, onError }: Options) {
   if (!navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode) {
     throw new Error("Microphone access requires HTTPS and a browser with AudioWorklet support.");
   }
 
-  const context = new AudioContext();
+  // Web Audio resamples the input continuously, including across worklet frame boundaries.
+  const context = new AudioContext({ sampleRate: wavRate });
   let stream: MediaStream | undefined;
   try {
+    if (context.sampleRate !== wavRate) throw new Error("The microphone does not support 16 kHz audio.");
     await context.resume();
     await context.audioWorklet.addModule("/capture-worklet.js");
     stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 } });
@@ -42,23 +27,14 @@ export async function startCapture({ onChunk, onError, onLevel }: Options) {
       channelCount: 1,
       channelCountMode: "explicit",
       numberOfOutputs: 0,
+      processorOptions: { frameSamples },
     });
     let stopping: Promise<void> | undefined;
-    let pending = Promise.resolve();
-    const segments = createSegmenter(context.sampleRate, (samples) => {
-      pending = pending
-        .then(() => encode(samples, context.sampleRate))
-        .then((chunk) => {
-          onChunk(chunk);
-        })
-        .catch(() => fail("Could not process microphone audio."));
-    });
-
     let drained: (() => void) | undefined;
     node.port.onmessage = ({ data }: MessageEvent<Float32Array | null>) => {
       if (data === null) return drained?.();
       try {
-        onLevel(segments.push(data));
+        onFrame(data);
       } catch {
         fail("Could not process microphone audio.");
       }
@@ -68,11 +44,13 @@ export async function startCapture({ onChunk, onError, onLevel }: Options) {
       track.onended = null;
       context.onstatechange = null;
       node.onprocessorerror = null;
-      window.removeEventListener("pagehide", stop);
       tracks.forEach((track) => track.stop());
       // An interrupted audio thread may never acknowledge the final partial frame.
       await new Promise<void>((resolve) => {
-        const timeout = setTimeout(resolve, 400);
+        const timeout = setTimeout(() => {
+          onError("The microphone stopped before the last audio could be saved.");
+          resolve();
+        }, 400);
         drained = () => {
           clearTimeout(timeout);
           resolve();
@@ -83,9 +61,6 @@ export async function startCapture({ onChunk, onError, onLevel }: Options) {
       source.disconnect();
       node.disconnect();
       if (context.state !== "closed") await context.close();
-      segments.flush();
-      await pending;
-      onLevel(0);
     };
 
     function stop() {
@@ -103,7 +78,6 @@ export async function startCapture({ onChunk, onError, onLevel }: Options) {
       if (context.state !== "running") fail("Microphone capture was interrupted.");
     };
     source.connect(node);
-    window.addEventListener("pagehide", stop);
     return { stop };
   } catch (error) {
     stream?.getTracks().forEach((track) => track.stop());
