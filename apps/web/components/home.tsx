@@ -242,13 +242,13 @@ export function Home(access: Access) {
                 <>
                   <p className="hint" id="recording-notice">
                     {es
-                      ? "Pide permiso a quienes participen. Al activar el micrófono, aceptas que guardemos temporalmente todo el audio, incluidos los silencios. Grok de xAI lo transcribe en vivo y de nuevo al terminar. Groq traduce el texto y puede transcribir el audio si Grok no está disponible."
-                      : "Get everyone’s permission. By going live, you agree that we’ll temporarily store all audio, including silence. xAI’s Grok transcribes it live and again after the session. Groq translates the text and may transcribe audio when Grok is unavailable."}
+                      ? "Pide permiso a quienes participen. Con Grok activado, grabamos todo el audio, incluidos los silencios. Grok de xAI lo transcribe en vivo y de nuevo al terminar. Groq traduce el texto. Sin Grok, Groq transcribe fragmentos cortos y no guardamos el audio."
+                      : "Get everyone’s permission before going live. With Grok enabled, we record all audio, including silence. xAI’s Grok transcribes it live and again after the session. Groq translates the text. Without Grok, Groq transcribes short clips and we don’t store audio."}
                   </p>
                   <p className="hint" id="retention-notice">
                     {es
-                      ? "Eliminamos el audio al terminar el procesamiento o, a más tardar, 24 horas después de que termine la sesión. Guardamos el texto en ambos idiomas hasta que lo elimines. Durante la sesión, cualquiera con el código puede leerlo y guardarlo."
-                      : "We delete the audio after processing or within 24 hours of the session ending, whichever comes first. We keep the bilingual transcript until you delete it. Anyone with the code can read and save it during the session."}
+                      ? "Borramos la grabación al guardar el texto final. Si falla el procesamiento, la grabación caduca 24 horas después de la sesión. Si el servicio está apagado, la borramos al reiniciarlo. Durante la sesión, cualquiera con el código puede leer y guardar el texto en ambos idiomas. Lo conservamos hasta que lo elimines."
+                      : "We delete our recording once we save the final text. If processing fails, the recording expires 24 hours after the session ends. If offline, we delete it on restart. Anyone with the code can read and save the bilingual transcript during the session. We keep it until you delete it."}
                   </p>
                 </>
               )}

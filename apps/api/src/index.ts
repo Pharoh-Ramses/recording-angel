@@ -2,7 +2,8 @@ import { verifyToken } from "@clerk/backend";
 import { createClient } from "@libsql/client";
 import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
-import { groqProvider } from "./audio";
+import { groqProvider, groqTranslator } from "./audio";
+import { grokRebuild } from "./batch";
 import { grokFormatter } from "./formatter";
 import { startApi } from "./server";
 import { openStore } from "./store";
@@ -40,6 +41,13 @@ async function startFromEnv(env: NodeJS.ProcessEnv) {
   }
   const directory = resolve(env.RECORDING_DIR?.trim() || ".recordings");
   await mkdir(directory, { recursive: true, mode: 0o700 });
+  const keyterms = (env.GROK_KEYTERMS ?? "")
+    .split(",")
+    .map((term) => term.trim())
+    .filter(Boolean);
+  if (keyterms.length > 100 || keyterms.some((term) => term.length > 50)) {
+    throw new Error("GROK_KEYTERMS accepts up to 100 terms of 50 characters each.");
+  }
   const db = createClient({ url: databaseUrl, authToken });
   try {
     const store = await openStore(db, Date.now());
@@ -52,6 +60,15 @@ async function startFromEnv(env: NodeJS.ProcessEnv) {
         provider: groqProvider(groqKey),
         formatPost: grokKey ? grokFormatter(grokKey) : undefined,
         recordingDirectory: directory,
+        streaming: grokKey
+          ? {
+              directory,
+              key: grokKey,
+              keyterms,
+              translate: groqTranslator(groqKey),
+              rebuild: grokRebuild({ grokKey, groqKey, keyterms }),
+            }
+          : undefined,
         verifyOwner: clerkOwnerVerifier(clerkKey, webOrigin),
       },
     });
