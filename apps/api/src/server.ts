@@ -250,7 +250,10 @@ export async function startApi(options: { port: number; webOrigin: string; mode:
           if (ws.data.writer) return ws.data.writer.message(data);
           ws.close(1008, "This connection is read only.");
         },
-        close(ws) {
+        close(ws, code) {
+          if (ws.data.writer && code !== 1000) {
+            console.warn("Recording socket closed unexpectedly", ws.data.code, code);
+          }
           ws.data.writer?.close();
           ws.data.detach?.();
         },

@@ -1,5 +1,6 @@
 import type { Caption, LanguagePair, Post } from "@angel/protocol";
 import type { Rebuild } from "./batch";
+import { failureReason } from "./grok-text";
 import { recordingFile, removeRecording, startCleanup } from "./recording";
 import type { Store } from "./store";
 
@@ -59,8 +60,8 @@ export function startPosts(
             signal.addEventListener("abort", () => reject(signal.reason), { once: true });
           });
           result = await Promise.race([run(job, signal), cancelled]);
-        } catch {
-          if (!signal.aborted) console.error("Post formatting failed for talk", job.code);
+        } catch (error) {
+          if (!signal.aborted) console.error("Transcript processing failed", job.code, failureReason(error));
         } finally {
           active = undefined;
         }

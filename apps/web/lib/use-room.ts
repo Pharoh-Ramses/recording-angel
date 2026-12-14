@@ -1,21 +1,29 @@
 import { useEffect, useState } from "react";
 import { event, sessionCode, type Caption, type SessionEvent } from "@angel/protocol";
 import { socketUrl } from "./api";
+import { queueTranslation } from "./translation-stream";
 
-export type Room = Extract<SessionEvent, { type: "snapshot" }>;
+export type Room = Extract<SessionEvent, { type: "snapshot" }> & {
+  reveals?: ReturnType<typeof queueTranslation>;
+};
 
-function addCaption(room: Room, caption: Caption): Room {
+function addCaption(room: Room, caption: Caption, received: number): Room {
   const { captions, session } = room;
   const index = captions.findIndex((line) => line.id === caption.id);
+  if (index < 0 && captions.length && caption.id < captions[captions.length - 1].id) return room;
+  const translation = caption[session.target];
+  const reveals =
+    translation && !captions[index]?.[session.target] && session.status === "live"
+      ? queueTranslation(room.reveals, caption.id, translation, session.target, received)
+      : room.reveals;
   if (index >= 0) {
     const updated = captions.slice();
     updated[index] = caption;
-    return { ...room, captions: updated };
+    return { ...room, captions: updated, reveals };
   }
-  const outsideHistory = captions.length && caption.id < captions[captions.length - 1].id;
-  if (outsideHistory) return room;
   return {
     ...room,
+    reveals,
     captions: [...captions.slice(-99), caption],
     draft: caption[session.target] ? room.draft : undefined,
   };
@@ -52,6 +60,7 @@ export function useRoom(code: string, host = false) {
           setRoom(message);
           if (message.session.status === "ended") stopped = true;
         } else {
+          const received = performance.now();
           if (message.type === "status" && message.status === "ended") stopped = true;
           setRoom((current) => {
             if (!current) return;
@@ -59,6 +68,7 @@ export function useRoom(code: string, host = false) {
               case "status":
                 return {
                   ...current,
+                  reveals: message.status === "live" ? current.reveals : undefined,
                   transcribing: message.transcribing,
                   draft: message.draft,
                   warning: message.warning,
@@ -67,7 +77,7 @@ export function useRoom(code: string, host = false) {
               case "listeners":
                 return { ...current, listeners: message.listeners };
               case "caption":
-                return addCaption(current, message.caption);
+                return addCaption(current, message.caption, received);
             }
           });
         }
@@ -81,7 +91,14 @@ export function useRoom(code: string, host = false) {
         }
         setConnection("retrying");
         setRoom(
-          (current) => current && { ...current, draft: undefined, transcribing: false, warning: undefined },
+          (current) =>
+            current && {
+              ...current,
+              draft: undefined,
+              transcribing: false,
+              warning: undefined,
+              reveals: undefined,
+            },
         );
         timer = window.setTimeout(connect, Math.min(1000 * 2 ** attempt++, 10000));
       };

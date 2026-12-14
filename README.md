@@ -31,14 +31,14 @@ Open that same address on the host. The QR code uses the address in the host's b
 
 ## Start a live session
 
-1. Get keys for [Clerk](https://dashboard.clerk.com/), [xAI](https://console.x.ai/) and [Groq](https://console.groq.com/keys). For a private pilot, limit who can sign up to host through Clerk. Listeners stay public.
+1. Get keys for [Clerk](https://dashboard.clerk.com/) and [xAI](https://console.x.ai/). For a private pilot, limit who can sign up to host through Clerk. Listeners stay public.
 2. Create the local files below if they do not exist. Keep existing keys.
 3. Add each value to its file. Use the same Clerk secret in both workspaces. Never prefix a secret with `NEXT_PUBLIC_`.
 
 | File                                         | Values                                                  |
 | -------------------------------------------- | ------------------------------------------------------- |
 | [apps/web/.env.local](apps/web/.env.example) | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` |
-| [apps/api/.env.local](apps/api/.env.example) | `CLERK_SECRET_KEY`, `GROK_API_KEY`, `GROQ_API_KEY`      |
+| [apps/api/.env.local](apps/api/.env.example) | `CLERK_SECRET_KEY`, `GROK_API_KEY`                      |
 
 4. Run `bun run dev` and open [localhost:3000](http://localhost:3000).
 5. Choose **Start a session** and sign in or create an account. Choose the spoken language and the language to translate into. You can leave the meeting name blank to use the current date and time.
@@ -57,9 +57,9 @@ Listeners who sign in and select **Save transcript** during a session keep read 
 
 ## How the saved transcript works
 
-`GROK_API_KEY` enables [Grok speech recognition](https://docs.grok.com/developers/model-capabilities/audio/speech-to-text) for new recordings. `GROQ_API_KEY` enables translation. Keep both keys on the API service. Restart the API after changing them. For names or specialized vocabulary, set `GROK_KEYTERMS` to a comma-separated list such as `Stake Conference,Book of Mormon,Melchizedek`. Both transcription passes use the same hints. Use up to 100 terms of 50 characters each.
+`GROK_API_KEY` enables [Grok speech recognition](https://docs.grok.com/developers/model-capabilities/audio/speech-to-text) and Grok 4.3 translation for new recordings. Keep this key on the API service and restart the API after changing it. For names or specialized vocabulary, set `GROK_KEYTERMS` to a comma-separated list such as `Stake Conference,Book of Mormon,Melchizedek`. Both transcription passes use the same hints. Use up to 100 terms of 50 characters each.
 
-When a session ends or expires, the API sends the full recording to xAI for a fresh transcript. It translates the text in groups and asks [Grok 4.3](https://docs.grok.com/developers/models/grok-4.3) for titles, summaries and paragraph breaks with `store: false`. The app builds the paragraphs using the transcript and its translation. Earlier talks keep their original text.
+When a session ends or expires, the API sends the full recording to xAI for a fresh transcript. Grok 4.3 translates the text in groups, then suggests titles, summaries and paragraph breaks. All translation and formatting requests use `store: false`. The app builds the paragraphs using the transcript and its translation. Earlier talks keep their original text.
 
 The live text remains available while the saved transcript is in progress. If processing fails, open the transcript to retry or edit the text. You can retry once per minute. The API processes one talk at a time and resumes pending work on restart. A restart during a provider request can incur a second charge.
 
@@ -86,7 +86,7 @@ The pilot uses a dynamic Railway Website named `recording-angel-org` for [record
 | Service | Variables                                                                                                                                                      |
 | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Web     | `RAILWAY_DOCKERFILE_PATH=apps/web/Dockerfile`, `PORT=3000`, `NEXT_PUBLIC_API_URL` with the API origin, `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` |
-| API     | `RAILWAY_DOCKERFILE_PATH=apps/api/Dockerfile`, `PORT=3001`, `WEB_ORIGIN` with the web origin, `CLERK_SECRET_KEY`, `GROK_API_KEY`, `GROQ_API_KEY`               |
+| API     | `RAILWAY_DOCKERFILE_PATH=apps/api/Dockerfile`, `PORT=3001`, `WEB_ORIGIN` with the web origin, `CLERK_SECRET_KEY`, `GROK_API_KEY`                               |
 
 Mount a persistent volume at `/data` on the API. Its container defaults to `TURSO_DATABASE_URL=file:/data/angel.db`. The container stores temporary audio in `/data/.recordings`. Keep the volume even with hosted Turso. Use a single API replica and keep the cleanup process running. Deploy the API and web app together so hosts see the recording notice before they start.
 
@@ -96,15 +96,15 @@ Restrict the GitHub `production` environment to the `main` branch. Store a Railw
 
 The original `recording-angel` service serves only [the static redirect](deploy/redirect/_redirects) for `www` and older Railway links. Deploy that Website from `deploy/redirect` without environment secrets. The API accepts the canonical origin `https://recordingangel.org`. Keep the two Railway routing records and their ownership TXT records in Spaceship.
 
-The [Railway Free plan](https://docs.railway.com/pricing/free-plan) puts idle services to sleep and stops them when the monthly allowance runs out. Start a rehearsal before the meeting to wake both services. Check the [Groq project limits](https://console.groq.com/settings/limits) separately. For a public rollout, use a production Clerk instance and restrict who can host if you are covering their usage.
+The [Railway Free plan](https://docs.railway.com/pricing/free-plan) puts idle services to sleep and stops them when the monthly allowance runs out. Start a rehearsal before the meeting to wake both services. Check usage limits and [xAI pricing](https://docs.grok.com/developers/pricing) for speech and text separately. For a public rollout, use a production Clerk instance and restrict who can host if you are covering their usage.
 
 ## How captions work
 
 The host sends mono 16 kHz audio to the API over an authenticated WebSocket. Recording includes silence and quiet speech. **Pause** stops the microphone. **Resume** continues the same recording. The browser holds up to 15 seconds of unacknowledged audio in memory. On reconnect it resumes at the last byte the API saved. Closing the tab, a long outage or an interrupted microphone can still cause gaps.
 
-Each room has one live Grok stream. The API broadcasts provisional words as they arrive. It gives an unfinished phrase up to five extra seconds for the next chunk, then saves the source before asking [GPT-OSS 120B on Groq](https://console.groq.com/docs/model/openai/gpt-oss-120b) for a translation. A late translation updates the same caption. If live recognition fails, the API can still save audio for the second pass. Listeners who reconnect receive up to 50 recent captions and the current draft.
+Each room has one live Grok stream. The API broadcasts provisional words as they arrive. It gives an unfinished phrase up to five extra seconds for the next chunk, then saves the source before asking Grok 4.3 for a translation. Each translation appears word by word in its original position. Scroll up to read earlier lines and select **Jump to latest** to follow the speaker again. Readers who prefer reduced motion see each translation in full. If live recognition fails, the API can still save audio for the second pass. Listeners who reconnect receive up to 50 recent captions and the current draft.
 
-Without `GROK_API_KEY`, the API uses the previous [Groq Whisper](https://console.groq.com/docs/speech-to-text) clip workflow. This mode skips silence, waits for bilingual caption pairs and stores no audio. It does not run a second pass. Older sessions continue in their original mode.
+For older clip sessions, keep `GROQ_API_KEY` on the API. With only this key configured, new sessions also use the previous [Groq Whisper](https://console.groq.com/docs/speech-to-text) clip workflow. This mode skips silence, uses Groq for translation, waits for bilingual caption pairs and stores no audio. It does not run a second pass. Older sessions continue in their original mode.
 
 Sessions expire after 20 minutes without audio or a status change, or after three hours total. The live link closes at the end of the session. SQLite keeps the bilingual text until the host deletes the talk.
 
