@@ -80,6 +80,18 @@ export async function createRooms(mode: Mode, now: () => number) {
     }, delay);
   }
 
+  async function persistDeadline(room: Room, expiresAt: number, write: () => Promise<void>) {
+    const previous = room.expiresAt;
+    room.expiresAt = Math.max(previous, expiresAt);
+    try {
+      await write();
+      room.expiresAt = expiresAt;
+    } catch (error) {
+      room.expiresAt = previous;
+      throw error;
+    }
+  }
+
   async function setStatus(room: Room, status: Session["status"]) {
     const time = now();
     const expiresAt =
@@ -88,14 +100,14 @@ export async function createRooms(mode: Mode, now: () => number) {
         : room.session.demo
           ? room.expiresAt
           : expireAt(room.session, time);
-    if (!mode.demo) await mode.store.status(room.session.code, status, expiresAt);
+    if (mode.demo) room.expiresAt = expiresAt;
+    else await persistDeadline(room, expiresAt, () => mode.store.status(room.session.code, status, expiresAt));
 
     room.phase.abort();
     room.transcribing = false;
     clearTimeout(room.demoTimer);
     room.phase = new AbortController();
     room.session = { ...room.session, status };
-    room.expiresAt = expiresAt;
     if (status === "ended") {
       room.captions.length = 0;
       posts?.wake();
@@ -317,10 +329,11 @@ export async function createRooms(mode: Mode, now: () => number) {
             assertLive(room, phase);
             const expiresAt = expireAt(room.session, now());
             const caption = text && { ...text, id: (room.captions.at(-1)?.id ?? 0) + 1 };
-            if (!(await store.saveCaption(room.session, expiresAt, caption))) {
-              throw new HttpError(409, "Session is no longer live for this upload.");
-            }
-            room.expiresAt = expiresAt;
+            await persistDeadline(room, expiresAt, async () => {
+              if (!(await store.saveCaption(room.session, expiresAt, caption))) {
+                throw new HttpError(409, "Session is no longer live for this upload.");
+              }
+            });
             if (caption) addCaption(room, caption);
           });
         });
