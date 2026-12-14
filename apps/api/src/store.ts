@@ -60,6 +60,7 @@ function talkQueries(code: string, userId: string, now: number) {
   return [
     {
       sql: `${TALK_SUMMARY}, p.content, p.revision,
+        CASE WHEN p.audio = 'pcm' AND p.state = 'failed' THEN s.expires_at + ${DAY_MS} END AS audio_retry_until,
         CASE WHEN s.owner_id = ? THEN r.share_token END AS share_token
         ${TALK_ACCESS} AND s.code = ?`,
       args: [now, userId, userId, userId, userId, code],
@@ -83,6 +84,7 @@ function talkDetails(row: Row, captions: Row[]): Transcript {
     talk,
     captions: captions.map((caption) => readCaption(caption, talk)),
     shareToken: row.share_token === null ? null : String(row.share_token),
+    ...(typeof row.audio_retry_until === "number" && { audioRetryUntil: row.audio_retry_until }),
     ...(typeof row.content === "string" && {
       post: postSchema.parse(JSON.parse(row.content)),
       revision: Number(row.revision),

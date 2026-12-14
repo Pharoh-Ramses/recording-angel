@@ -90,6 +90,7 @@ export const sharedTranscript = z.object({
 });
 export const transcript = sharedTranscript.extend({
   talk,
+  audioRetryUntil: z.number().optional(),
   shareToken: shareToken.nullable(),
   revision: revision.optional(),
 });

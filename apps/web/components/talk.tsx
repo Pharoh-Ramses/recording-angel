@@ -149,6 +149,7 @@ export function TalkView({ transcript, language, api, onSave, onRetry }: ViewPro
   const ended = talk.status === "ended";
   const owner = talk.role === "owner";
   const pending = talk.formatting === "pending";
+  const audioExpired = transcript.audioRetryUntil !== undefined && transcript.audioRetryUntil <= Date.now();
 
   async function retryFormatting() {
     if (!api.retry) return;
@@ -210,12 +211,19 @@ export function TalkView({ transcript, language, api, onSave, onRetry }: ViewPro
             : "We’re preparing the final transcript. For recorded sessions, we transcribe the full audio again before adding a title, summary and paragraphs."}
         </p>
       )}
-      {owner && talk.formatting === "failed" && (
+      {owner && audioExpired && (
+        <p className="post-status" role="status">
+          {es
+            ? "Se acabó el plazo de 24 horas para volver a procesar el audio. Conservamos los subtítulos disponibles."
+            : "The 24-hour window to process the recording has closed. We kept the available captions."}
+        </p>
+      )}
+      {owner && talk.formatting === "failed" && !audioExpired && (
         <p className="post-status" role="status">
           {retry === "error"
             ? es
               ? "No se pudo iniciar. Espera un minuto y vuelve a intentarlo."
-              : "Couldn’t start formatting. Wait a minute and try again."
+              : "Couldn’t start processing. Wait a minute and try again."
             : es
               ? "No pudimos preparar la versión final. Conservamos los subtítulos disponibles."
               : "We couldn’t prepare the final transcript. We kept the available captions."}

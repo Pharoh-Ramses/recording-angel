@@ -56,9 +56,11 @@ async function transcribe(
     await response.body?.cancel();
     throw new Error(`Grok transcription returned HTTP ${response.status}`);
   }
-  const result = (await response.json()) as { text?: unknown } | null;
+  const result = (await response.json()) as { text?: unknown; duration?: unknown } | null;
   if (typeof result?.text !== "string" || !result.text.trim() || result.text.length > 500_000)
     throw new Error("Grok returned an invalid transcript");
+  if (typeof result.duration !== "number" || Math.abs(result.duration - file.size / 32_000) > 0.05)
+    throw new Error("Grok transcript duration does not match the recording");
   return result.text;
 }
 

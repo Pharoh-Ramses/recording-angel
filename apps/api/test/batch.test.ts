@@ -56,7 +56,7 @@ test("uploads the entire PCM last, then translates bounded groups of sentences w
       const file = body.get("file") as File;
       expect(file.name).toBe("recording.pcm");
       expect(pcm.equals(Buffer.from(await file.arrayBuffer()))).toBe(true);
-      return Response.json({ text: lines.join(" ") });
+      return Response.json({ duration: pcm.length / 32000, text: lines.join(" ") });
     }
     expect(new URL(request.url).pathname).toBe("/chat/completions");
     expect(request.headers.get("authorization")).toBe("Bearer groq");
@@ -80,7 +80,7 @@ test("uploads the entire PCM last, then translates bounded groups of sentences w
 test("a long unpunctuated sentence never loses words at a batch boundary", async () => {
   const text = "Welcome to the meeting ".repeat(500).trim();
   const rebuild = await provider(async (request) => {
-    if (request.url.endsWith("/stt")) return Response.json({ text });
+    if (request.url.endsWith("/stt")) return Response.json({ duration: pcm.length / 32000, text });
     const { lines } = JSON.parse((await request.json()).messages[1].content);
     return completion(lines);
   });
@@ -98,9 +98,18 @@ test("rejects missing, duplicate, empty or truncated translations and provider f
     new Response("private details", { status: 429 }),
   ];
   const rebuild = await provider(async (request) => {
-    if (request.url.endsWith("/stt")) return Response.json({ text: "One. Two." });
+    if (request.url.endsWith("/stt"))
+      return Response.json({ duration: pcm.length / 32000, text: "One. Two." });
     return results.shift()!;
   });
   const count = results.length;
   for (let i = 0; i < count; i++) await expect(rebuild()).rejects.toThrow(/Groq/);
+});
+
+test("a truncated transcription cannot replace the live transcript", async () => {
+  const rebuild = await provider(async (request) => {
+    if (request.url.endsWith("/stt")) return Response.json({ text: "Only the beginning.", duration: 5.5 });
+    return completion([{ id: 1, text: "Solo el principio." }]);
+  });
+  await expect(rebuild()).rejects.toThrow(/duration/);
 });

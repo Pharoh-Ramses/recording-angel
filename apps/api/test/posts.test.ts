@@ -132,7 +132,7 @@ test("shutdown leaves the recording and interrupted job ready to resume", async 
   expect(await exists()).toBe(false);
 });
 
-test("late translations fill only empty targets and a failed formatter retries from rebuilt captions", async () => {
+test("a restart after saving rebuilt captions cleans leftover audio and retries only formatting", async () => {
   const { path, exists } = await record();
   await store.saveCaption(session, 100, live);
   await store.translateCaption(code, 1, "Prueba");
@@ -149,7 +149,6 @@ test("late translations fill only empty targets and a failed formatter retries f
   expect(await exists()).toBe(false);
   worker.stop();
   store.close();
-  // Simulate a crash between committing the captions and unlinking the audio.
   await Bun.write(path, new Uint8Array(4));
   store = await open();
   await store.translateCaption(code, 1, "Late");
@@ -212,6 +211,7 @@ test("keyless cleanup respects the 24-hour deadline, removes orphans and ignores
     await until(async () => !(await exists()));
     expect(await Bun.file(other).exists()).toBe(true);
     expect((await details())?.talk.formatting).toBe("failed");
+    expect((await details())?.audioRetryUntil).toBe(day);
     expect(await store.retryPost(code, "owner", now())).toBe(false);
     expect(() => recordingFile(directory, "../other")).toThrow();
   } finally {
@@ -267,4 +267,15 @@ test("an empty second pass cannot erase live speech", async () => {
   await until(async () => (await details())?.talk.formatting === "failed");
   expect((await details())?.captions).toEqual([live]);
   expect(await exists()).toBe(true);
+});
+
+test("a meeting ended before connecting its microphone has no job to retry", async () => {
+  const { path } = await record();
+  await rm(path);
+  await store.status(code, "ended", now());
+  start(async () => {
+    throw new Error("Missing file");
+  });
+  await until(async () => (await details())?.talk.formatting !== "pending");
+  expect((await details())?.talk.formatting).toBeUndefined();
 });

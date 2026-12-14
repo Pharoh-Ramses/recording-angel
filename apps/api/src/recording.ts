@@ -24,10 +24,9 @@ export function startCleanup(directory: string, store: Store, now: () => number)
     clearTimeout(timer);
     let delay = 60_000;
     try {
-      // List files first so a new recording cannot be missing from the database snapshot.
-      const files = await readdir(directory);
+      const filesBeforeSnapshot = await readdir(directory);
       const keep = await store.retainedRecordings(now());
-      for (const name of files) {
+      for (const name of filesBeforeSnapshot) {
         const id = name.slice(0, -4);
         if (!name.endsWith(".pcm") || !UUID.test(id)) continue;
         const until = keep.get(id);
