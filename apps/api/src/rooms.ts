@@ -37,6 +37,7 @@ export type Mode =
       store: Store;
       provider: AudioProvider;
       formatPost?: PostFormatter;
+      recordingDirectory?: string;
       verifyOwner: (token: string) => Promise<string | null>;
     };
 
@@ -53,7 +54,14 @@ export async function createRooms(mode: Mode, now: () => number) {
       rooms.set(stored.session.code, runtimeRoom(stored));
     }
   }
-  const posts = !mode.demo && mode.formatPost ? startPosts(mode.store, mode.formatPost) : undefined;
+  const posts = mode.demo
+    ? undefined
+    : startPosts(
+        mode.store,
+        mode.formatPost,
+        mode.recordingDirectory ? { directory: mode.recordingDirectory } : undefined,
+        now,
+      );
 
   function expireAt(session: Session, time: number) {
     return Math.min(time + IDLE_MS, session.startedAt + LIFETIME_MS);
@@ -101,7 +109,8 @@ export async function createRooms(mode: Mode, now: () => number) {
           ? room.expiresAt
           : expireAt(room.session, time);
     if (mode.demo) room.expiresAt = expiresAt;
-    else await persistDeadline(room, expiresAt, () => mode.store.status(room.session.code, status, expiresAt));
+    else
+      await persistDeadline(room, expiresAt, () => mode.store.status(room.session.code, status, expiresAt));
 
     room.phase.abort();
     room.transcribing = false;
@@ -161,7 +170,7 @@ export async function createRooms(mode: Mode, now: () => number) {
 
   return {
     async retryPost(code: string, userId: string) {
-      if (mode.demo || !posts) throw new HttpError(503, "Formatting is unavailable.");
+      if (mode.demo || !mode.formatPost || !posts) throw new HttpError(503, "Formatting is unavailable.");
       if (!(await mode.store.retryPost(code, userId, now()))) {
         throw new HttpError(404, "No failed post available to retry.");
       }
@@ -221,7 +230,8 @@ export async function createRooms(mode: Mode, now: () => number) {
             expiresAt: expireAt(session, startedAt),
             captions: [],
           });
-          if (!mode.demo && !(await mode.store.create(room, Boolean(posts && formatPost)))) continue;
+          if (!mode.demo && !(await mode.store.create(room, Boolean(mode.formatPost && formatPost))))
+            continue;
           rooms.set(code, room);
           if (mode.demo) scheduleDemo(room);
           return session;

@@ -22,7 +22,13 @@ async function provider(fetch: (request: Request) => Promise<Response>) {
     () => server.stop(true),
     () => rm(dir, { recursive: true }),
   );
-  const rebuild = grokRebuild("grok", "groq", server.url.origin, server.url.origin, ["Class", "Bogotá"]);
+  const rebuild = grokRebuild({
+    grokKey: "grok",
+    groqKey: "groq",
+    grokBase: server.url.origin,
+    groqBase: server.url.origin,
+    keyterms: ["Class", "Bogotá"],
+  });
   return () => rebuild(path, pair, new AbortController().signal);
 }
 

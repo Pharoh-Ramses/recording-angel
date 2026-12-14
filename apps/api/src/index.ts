@@ -1,5 +1,7 @@
 import { verifyToken } from "@clerk/backend";
 import { createClient } from "@libsql/client";
+import { mkdir } from "node:fs/promises";
+import { resolve } from "node:path";
 import { groqProvider } from "./audio";
 import { grokFormatter } from "./formatter";
 import { startApi } from "./server";
@@ -36,6 +38,8 @@ async function startFromEnv(env: NodeJS.ProcessEnv) {
   if (!databaseUrl.startsWith("file:") && !authToken) {
     throw new Error("TURSO_AUTH_TOKEN is required for a remote database.");
   }
+  const directory = resolve(env.RECORDING_DIR?.trim() || ".recordings");
+  await mkdir(directory, { recursive: true, mode: 0o700 });
   const db = createClient({ url: databaseUrl, authToken });
   try {
     const store = await openStore(db, Date.now());
@@ -47,6 +51,7 @@ async function startFromEnv(env: NodeJS.ProcessEnv) {
         store,
         provider: groqProvider(groqKey),
         formatPost: grokKey ? grokFormatter(grokKey) : undefined,
+        recordingDirectory: directory,
         verifyOwner: clerkOwnerVerifier(clerkKey, webOrigin),
       },
     });

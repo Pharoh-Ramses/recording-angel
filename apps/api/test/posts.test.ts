@@ -7,6 +7,7 @@ import type { Session } from "@angel/protocol";
 import type { Rebuild } from "../src/batch";
 import { startPosts, type PostFormatter } from "../src/posts";
 import { recordingFile } from "../src/recording";
+import { createRooms } from "../src/rooms";
 import { openStore, type Store } from "../src/store";
 
 const session: Session = {
@@ -194,15 +195,28 @@ test("keyless cleanup respects the 24-hour deadline, removes orphans and ignores
   await Bun.write(orphan, "orphan");
   await Bun.write(other, "other");
   time = day - 100;
-  posts = startPosts(store, undefined, { directory }, now);
-  await until(async () => !(await Bun.file(orphan).exists()));
-  expect(await exists()).toBe(true);
-  time = day;
-  await until(async () => !(await exists()));
-  expect(await Bun.file(other).exists()).toBe(true);
-  expect((await details())?.talk.formatting).toBe("failed");
-  expect(await store.retryPost(code, "owner", now())).toBe(false);
-  expect(() => recordingFile(directory, "../other")).toThrow();
+  const rooms = await createRooms(
+    {
+      demo: false,
+      store,
+      recordingDirectory: directory,
+      provider: async () => null,
+      verifyOwner: async () => null,
+    },
+    now,
+  );
+  try {
+    await until(async () => !(await Bun.file(orphan).exists()));
+    expect(await exists()).toBe(true);
+    time = day;
+    await until(async () => !(await exists()));
+    expect(await Bun.file(other).exists()).toBe(true);
+    expect((await details())?.talk.formatting).toBe("failed");
+    expect(await store.retryPost(code, "owner", now())).toBe(false);
+    expect(() => recordingFile(directory, "../other")).toThrow();
+  } finally {
+    rooms.stop();
+  }
 });
 
 test("owner edits and deletion cancel audio jobs and stale writes cannot replace a new talk", async () => {
