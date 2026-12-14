@@ -90,10 +90,10 @@ async function fixture(translate = async (text: string, context?: string) => "tr
     }
     return { socket, next };
   }
-  async function writer(token = "owner") {
+  async function writer(token = "owner", captureId = crypto.randomUUID(), attempt = 1) {
     const peer = connect("/stream", recordingReply.parse);
     await until(() => peer.socket.readyState === 1);
-    peer.socket.send(JSON.stringify({ type: "start", token }));
+    peer.socket.send(JSON.stringify({ type: "start", token, captureId, attempt }));
     return peer;
   }
   function viewer() {
@@ -167,7 +167,7 @@ test("recording requires disclosure and a single live owner, and resumes at sync
   expect((await (await writer()).next()).type).toBe("error");
 });
 
-test("source commits on chunk finals, utterances add only new speech and translation keeps newer drafts", async () => {
+test("partial phrases stay visible, translate together and never repeat after cumulative finals", async () => {
   const contexts: (string | undefined)[] = [];
   const first = Promise.withResolvers<void>();
   const app = await fixture(async (text, context) => {
@@ -189,37 +189,38 @@ test("source commits on chunk finals, utterances add only new speech and transla
   expect(Buffer.concat(app.audio)).toEqual(Buffer.from([0, 0, 1, 2]));
   const nextCaption = () => viewer.wait((entry) => entry.type === "caption");
   grok.say("Good.");
-  grok.say("Good morning.");
-  await viewer.wait((entry) => entry.type === "status" && entry.draft === "Good morning.");
-  expect(await app.viewer().next()).toMatchObject({ type: "snapshot", draft: "Good morning." });
+  grok.say("Good morning, everyone.");
+  await viewer.wait((entry) => entry.type === "status" && entry.draft === "Good morning, everyone.");
+  expect(await app.viewer().next()).toMatchObject({ type: "snapshot", draft: "Good morning, everyone." });
   grok.say("Good morning,", true);
-  expect(await nextCaption()).toMatchObject({ caption: { id: 1, en: "Good morning,", es: "" } });
+  grok.say("everyone");
+  await viewer.wait((entry) => entry.type === "status" && entry.draft === "Good morning, everyone");
+  expect(contexts).toEqual([]);
   grok.say("everyone.", true);
   grok.say("Good morning, everyone.", true, true);
   grok.say("More", true);
   grok.say("More to say.", true, true);
   grok.say("Next");
   for (const [id, en] of [
-    [2, "everyone."],
-    [3, "More"],
-    [4, "to say."],
+    [1, "Good morning, everyone."],
+    [2, "More to say."],
   ]) {
     expect(await nextCaption()).toMatchObject({ caption: { id, en, es: "" } });
   }
   await viewer.wait((entry) => entry.type === "status" && entry.draft === "Next");
   const talk = () => app.store.talk(app.room.code, "owner", Date.now());
-  expect((await talk())?.captions.map((line) => line.es)).toEqual(["", "", "", ""]);
+  expect((await talk())?.captions.map((line) => line.es)).toEqual(["", ""]);
   expect(contexts.length).toBe(1);
   first.resolve();
-  for (let id = 1; id <= 4; id++) {
+  for (let id = 1; id <= 2; id++) {
     expect(await nextCaption()).toMatchObject({ caption: { id, es: expect.stringMatching(/^translated /) } });
   }
   expect(contexts[1]).toContain("Good morning,");
-  expect((await talk())?.captions[1]?.es).toBe("translated everyone.");
+  expect((await talk())?.captions[1]?.es).toBe("translated More to say.");
   expect(await app.viewer().next()).toMatchObject({ type: "snapshot", draft: "Next" });
   writer.socket.send(JSON.stringify({ type: "finish" }));
   expect(await writer.next()).toEqual({ type: "finished", offset: 4 });
-  expect((await talk())?.captions.at(-1)).toMatchObject({ id: 5, en: "Next line." });
+  expect((await talk())?.captions.at(-1)).toMatchObject({ id: 3, en: "Next line." });
 });
 
 test("provider and translation outages warn viewers while recording continues and recovers", async () => {
@@ -337,4 +338,47 @@ test("a stalled provider gets a bounded suffix while the full recording reaches 
   expect(delivered.length).toBeGreaterThan(0);
   expect(delivered.length).toBeLessThan(full.length);
   expect(delivered).toEqual(full.subarray(-delivered.length));
+});
+
+test("a reconnect replaces its half-open socket without taking over another microphone", async () => {
+  const app = await fixture();
+  const captureId = crypto.randomUUID();
+  const first = await app.writer("owner", captureId);
+  expect(await first.next()).toEqual({ type: "ready", offset: 0 });
+  first.socket.send(frame(0, 1, 2));
+  expect(await first.next()).toEqual({ type: "ack", offset: 2 });
+  expect((await (await app.writer()).next()).type).toBe("error");
+  const second = await app.writer("owner", captureId, 2);
+  expect(await second.next()).toEqual({ type: "ready", offset: 2 });
+  expect((await (await app.writer("owner", captureId, 1)).next()).type).toBe("error");
+  second.socket.send(frame(2, 3, 4));
+  expect(await second.next()).toEqual({ type: "ack", offset: 4 });
+  second.socket.send(JSON.stringify({ type: "finish" }));
+  const last = await app.writer("owner", captureId, 3);
+  await app.grok("Last words.");
+  expect(await last.next()).toEqual({ type: "ready", offset: 4 });
+  expect(await readFile(await app.file())).toEqual(Buffer.from([1, 2, 3, 4]));
+  expect((await app.store.talk(app.room.code, "owner", Date.now()))?.captions[0]?.en).toBe("Last words.");
+});
+
+test("finishing earlier translations cannot hide a later gap in the queue", async () => {
+  const release = Promise.withResolvers<void>();
+  const app = await fixture(async (text) => {
+    await release.promise;
+    return "translated " + text;
+  });
+  const viewer = app.viewer();
+  const writer = await app.writer();
+  await writer.next();
+  writer.socket.send(frame(0, 1, 2));
+  await writer.next();
+  const grok = await app.grok();
+  for (let i = 1; i <= 13; i++) grok.say(String(i), true, true);
+  await viewer.wait((entry) => entry.type === "status" && entry.warning === "translation");
+  release.resolve();
+  await viewer.wait((entry) => entry.type === "caption" && entry.caption.es === "translated 12");
+  expect(await app.viewer().next()).toMatchObject({ type: "snapshot", warning: "translation" });
+  grok.say("14", true, true);
+  await viewer.wait((entry) => entry.type === "caption" && entry.caption.es === "translated 14");
+  expect(await app.viewer().next()).not.toHaveProperty("warning");
 });

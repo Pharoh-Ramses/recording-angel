@@ -18,12 +18,52 @@ function suffix(text: string, committed: string) {
     if (!/[\s\p{P}]/u.test(character)) {
       if (matched === committed.length) break;
       const lower = character.toLowerCase();
-      if (!committed.startsWith(lower, matched)) return text;
+      if (!committed.startsWith(lower, matched)) return;
       matched += lower.length;
     }
     offset += character.length;
   }
-  return matched === committed.length ? text.slice(offset) : text;
+  if (matched === committed.length) return text.slice(offset);
+}
+
+function normalized(text: string) {
+  return text.toLowerCase().replace(/[\s\p{P}]/gu, "");
+}
+
+function phrases(language: Language, speech: Speech) {
+  const space = language === "zh" || language === "ja" ? "" : " ";
+  let locked = "";
+  let interim = "";
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  function display() {
+    speech.draft([locked, interim].filter(Boolean).join(space));
+  }
+
+  function flush() {
+    clearTimeout(timer);
+    if (locked) speech.commit(locked);
+    locked = "";
+    display();
+  }
+
+  return {
+    preview(text: string) {
+      interim = text;
+      display();
+    },
+    confirm(part: string, end: boolean) {
+      interim = end ? "" : (suffix(interim, normalized(part)) ?? "");
+      const continuation = !!locked;
+      locked = [locked, part].filter(Boolean).join(space);
+      if (end || continuation || /[.!?。！？؟।][”’"')\]]*$/u.test(part)) return flush();
+      display();
+      if (locked) timer = setTimeout(flush, 5000);
+    },
+    stop() {
+      clearTimeout(timer);
+    },
+  };
 }
 
 export function grokStream(
@@ -36,6 +76,7 @@ export function grokStream(
   let delay = 250;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const backlog: Uint8Array[] = [];
+  const line = phrases(language, speech);
   let finish: (() => void) | undefined;
 
   function disconnect() {
@@ -48,13 +89,14 @@ export function grokStream(
   }
 
   function close() {
+    line.stop();
     disconnect();
     backlog.length = 0;
     finish?.();
   }
 
   function failed() {
-    speech.draft("");
+    line.confirm("", true);
     speech.warning(true);
     if (finish) return close();
     disconnect();
@@ -100,8 +142,10 @@ export function grokStream(
           if (!ready || event.type === "error") return failed();
           if (event.type === "transcript.done") {
             if (typeof event.text === "string") {
-              const tail = suffix(event.text.trim(), committed);
-              if (tail) speech.commit(tail);
+              const text = event.text.trim();
+              line.confirm(suffix(text, committed) ?? text, true);
+            } else {
+              line.confirm("", true);
             }
             return finish ? close() : failed();
           }
@@ -110,12 +154,11 @@ export function grokStream(
           delay = 250;
           speech.warning(false);
           const text = event.text.trim();
-          if (!event.is_final) return speech.draft(text);
-          speech.draft("");
-          const part = event.speech_final ? suffix(text, committed.slice(start)) : text;
+          if (!event.is_final) return line.preview(text);
+          const part = event.speech_final ? (suffix(text, committed.slice(start)) ?? text) : text;
+          line.confirm(part, event.speech_final === true);
           if (part) {
-            committed += part.toLowerCase().replace(/[\s\p{P}]/gu, "");
-            speech.commit(part);
+            committed += normalized(part);
             if (committed.length > 1_000_000) return failed();
           }
           if (event.speech_final) start = committed.length;

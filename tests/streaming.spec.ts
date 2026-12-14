@@ -95,6 +95,7 @@ test("a host records silence and a resampled tone, replays a partial frame and d
     };
   });
   let connections = 0;
+  let captureId: string | undefined;
   let offset = 8000;
   let replay: Buffer | undefined;
   let finish: (() => void) | undefined;
@@ -107,7 +108,10 @@ test("a host records silence and a resampled tone, replays a partial frame and d
     let started = false;
     ws.onMessage(async (message) => {
       if (!started) {
-        expect(JSON.parse(String(message))).toEqual({ type: "start", token: "demo" });
+        const start = JSON.parse(String(message));
+        captureId ??= start.captureId;
+        expect(captureId).toBeTruthy();
+        expect(start).toEqual({ type: "start", token: "demo", captureId, attempt });
         started = true;
         if (attempt === 2) {
           await expect(page.getByRole("main").getByRole("alert")).toContainText("Reconnecting");

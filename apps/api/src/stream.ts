@@ -1,6 +1,6 @@
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
-import { recordingCommand, type RecordingReply } from "@angel/protocol";
+import { recordingCommand, type RecordingReply, type RecordingStart } from "@angel/protocol";
 import { HttpError } from "./http";
 import { recordingFile } from "./recording";
 
@@ -22,27 +22,34 @@ export async function openRecording(directory: string, id: string, reserve: () =
       }
     }
     let offset = stat.size;
-    let writable = true;
+    let writeFailed = false;
     return {
       get offset() {
         return offset;
       },
       async write(frame: Buffer) {
-        // A failed write must also stop later frames already queued by this writer.
-        if (!writable) throw new Error("Recording stopped");
-        writable = false;
-        if (frame.length < 6 || frame.length > 8196 || frame.length % 2 || frame.readUInt32LE() !== offset) {
-          throw new HttpError(400, "Audio frames are missing or out of order.");
+        if (writeFailed) throw new Error("Recording stopped");
+        try {
+          if (
+            frame.length < 6 ||
+            frame.length > 8196 ||
+            frame.length % 2 ||
+            frame.readUInt32LE() !== offset
+          ) {
+            throw new HttpError(400, "Audio frames are missing or out of order.");
+          }
+          const pcm = frame.subarray(4);
+          const end = offset + pcm.length;
+          if (end > MAX_AUDIO) throw new HttpError(413, "Recording limit reached.");
+          if (Math.ceil(end / TEN_SECONDS) > Math.ceil(offset / TEN_SECONDS)) await reserve();
+          await file.writeFile(pcm);
+          await file.sync();
+          offset = end;
+          return pcm;
+        } catch (error) {
+          writeFailed = true;
+          throw error;
         }
-        const pcm = frame.subarray(4);
-        const end = offset + pcm.length;
-        if (end > MAX_AUDIO) throw new HttpError(413, "Recording limit reached.");
-        if (Math.ceil(end / TEN_SECONDS) > Math.ceil(offset / TEN_SECONDS)) await reserve();
-        await file.writeFile(pcm);
-        await file.sync();
-        offset = end;
-        writable = true;
-        return pcm;
       },
       close: () => file.close(),
     };
@@ -61,7 +68,7 @@ type Writer = {
 
 export function recordingSocket(
   ws: Bun.ServerWebSocket<unknown>,
-  start: (token: string, fail: (error: unknown) => void) => Promise<Writer>,
+  start: (command: RecordingStart, fail: (error: unknown) => void) => Promise<Writer>,
 ) {
   let state: "start" | "opening" | Writer | "finishing" | "closed" = "start";
   let pending = 0;
@@ -89,7 +96,7 @@ export function recordingSocket(
       const command = recordingCommand.parse(JSON.parse(data));
       if (state === "start" && command.type === "start") {
         state = "opening";
-        const writer = await start(command.token, fail);
+        const writer = await start(command, fail);
         if (ws.readyState !== WebSocket.OPEN) return writer.close();
         clearTimeout(timeout);
         state = writer;

@@ -119,9 +119,15 @@ export type Caption = z.infer<typeof caption>;
 export type SessionEvent = z.infer<typeof event>;
 
 export const recordingCommand = z.discriminatedUnion("type", [
-  z.strictObject({ type: z.literal("start"), token: z.string().min(1).max(8192) }),
+  z.strictObject({
+    type: z.literal("start"),
+    token: z.string().min(1).max(8192),
+    captureId: z.uuid(),
+    attempt: z.number().int().positive(),
+  }),
   z.strictObject({ type: z.literal("finish") }),
 ]);
+export type RecordingStart = Extract<z.infer<typeof recordingCommand>, { type: "start" }>;
 const offset = z.number().int().nonnegative().max(345_600_000).multipleOf(2);
 export const recordingReply = z.discriminatedUnion("type", [
   z.object({ type: z.literal("ready"), offset }),

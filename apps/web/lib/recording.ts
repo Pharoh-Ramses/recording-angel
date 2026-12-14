@@ -12,6 +12,7 @@ export function openRecording(
   onError: (message: string) => void,
   onRetry: (retrying: boolean) => void,
 ) {
+  const captureId = crypto.randomUUID();
   const buffer = new Uint8Array(maxFrames * frameBytes);
   let size = 0;
   let offset: number | undefined;
@@ -19,6 +20,7 @@ export function openRecording(
   let socket: WebSocket;
   let phase: "connecting" | "ready" | "finishing" | "closed" = "connecting";
   let retries = 0;
+  let attempt = 0;
   let timer: number;
   let drained: (() => void) | undefined;
 
@@ -104,7 +106,7 @@ export function openRecording(
       const token = await getToken().catch(() => null);
       if (current !== socket || current.readyState !== WebSocket.OPEN) return;
       if (!token) return close("Please sign in again.");
-      current.send(JSON.stringify({ type: "start", token }));
+      current.send(JSON.stringify({ type: "start", token, captureId, attempt: ++attempt }));
     };
     current.onmessage = ({ data }) => {
       try {

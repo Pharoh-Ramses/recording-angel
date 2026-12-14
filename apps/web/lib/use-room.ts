@@ -12,8 +12,8 @@ function addCaption(room: Room, caption: Caption): Room {
     updated[index] = caption;
     return { ...room, captions: updated };
   }
-  // A translation can arrive after its source has left the history.
-  if (captions.length && caption.id < captions[captions.length - 1].id) return room;
+  const outsideHistory = captions.length && caption.id < captions[captions.length - 1].id;
+  if (outsideHistory) return room;
   return {
     ...room,
     captions: [...captions.slice(-99), caption],

@@ -230,10 +230,11 @@ export async function startApi(options: { port: number; webOrigin: string; mode:
         open(ws) {
           const { code, host } = ws.data;
           if (ws.data.stream) {
-            ws.data.writer = recordingSocket(ws, async (token, fail) => {
+            ws.data.writer = recordingSocket(ws, async ({ token, captureId, attempt }, fail) => {
               const user = await verify(token);
               if (!user) throw new HttpError(401, "Valid host authorization is required.");
-              return rooms.stream(rooms.owned(code, user), fail);
+              if (ws.readyState !== WebSocket.OPEN) throw new HttpError(408, "Connection closed.");
+              return rooms.stream(rooms.owned(code, user), { captureId, attempt }, fail);
             });
             return;
           }

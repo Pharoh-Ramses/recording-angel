@@ -3,6 +3,7 @@ import {
   type Caption,
   type Session,
   type SessionEvent,
+  type RecordingStart,
   type Language,
   type LanguagePair,
 } from "@angel/protocol";
@@ -29,6 +30,8 @@ type Peer = {
   close: (code: number, reason: string) => void;
 };
 
+type Connection = Pick<RecordingStart, "captureId" | "attempt">;
+
 type Room = StoredRoom & {
   peers: Set<Peer>;
   listeners: number;
@@ -37,11 +40,12 @@ type Room = StoredRoom & {
   uploads: Promise<unknown>;
   pendingAudio: number;
   activity: Pick<Extract<SessionEvent, { type: "status" }>, "transcribing" | "draft" | "warning">;
-  recording?: Awaited<ReturnType<typeof openRecording>>;
+  recording?: Connection & { release: () => Promise<void> };
   speech?: ReturnType<typeof grokStream>;
   disconnected?: ReturnType<typeof setTimeout>;
   translations: Promise<unknown>;
   pendingTranslations: number;
+  translationGap: number;
   translation: AbortController;
   demoTimer?: ReturnType<typeof setTimeout>;
 };
@@ -108,10 +112,9 @@ export async function createRooms(mode: Mode, now: () => number) {
     publish(room, { type: "status", status: room.session.status, ...room.activity });
   }
 
-  function warn(room: Room, kind: "transcription" | "translation", failed: boolean) {
-    if (kind === "translation" && room.activity.warning === "transcription") return;
-    if (failed && room.activity.warning !== kind) activity(room, { warning: kind });
-    if (!failed && room.activity.warning === kind) activity(room, { warning: undefined });
+  function updateWarning(room: Room, interrupted = room.activity.warning === "transcription") {
+    const warning = interrupted ? "transcription" : room.translationGap ? "translation" : undefined;
+    if (room.activity.warning !== warning) activity(room, { warning });
   }
 
   async function saveCaption(room: Room, store: Store, phase: AbortSignal, text: Omit<Caption, "id"> | null) {
@@ -133,7 +136,11 @@ export async function createRooms(mode: Mode, now: () => number) {
     const { signal } = room.translation;
 
     function translate(caption: Caption, context: string) {
-      if (room.pendingTranslations >= 12) return warn(room, "translation", true);
+      function missed() {
+        room.translationGap = Math.max(room.translationGap, caption.id);
+        updateWarning(room);
+      }
+      if (room.pendingTranslations >= 12) return missed();
       room.pendingTranslations++;
       void queue(room, "translations", async () => {
         try {
@@ -145,9 +152,10 @@ export async function createRooms(mode: Mode, now: () => number) {
           if (signal.aborted || !room.captions.includes(caption)) return;
           caption[target] = result;
           publish(room, { type: "caption", caption });
-          warn(room, "translation", false);
+          if (caption.id > room.translationGap) room.translationGap = 0;
+          updateWarning(room);
         } catch {
-          if (!signal.aborted) warn(room, "translation", true);
+          if (!signal.aborted) missed();
         } finally {
           room.pendingTranslations--;
         }
@@ -156,11 +164,15 @@ export async function createRooms(mode: Mode, now: () => number) {
 
     return grokStream(options, source, {
       draft(text) {
-        if (text || room.activity.draft) activity(room, { draft: text || undefined, transcribing: !!text });
+        void queue(room, "mutations", async () => {
+          if (!phase.aborted && text !== (room.activity.draft ?? "")) {
+            activity(room, { draft: text || undefined, transcribing: !!text });
+          }
+        });
       },
-      warning: (failed) => warn(room, "transcription", failed),
+      warning: (failed) => updateWarning(room, failed),
       commit(text) {
-        if (room.pendingAudio >= MAX_PENDING_AUDIO) return warn(room, "transcription", true);
+        if (room.pendingAudio >= MAX_PENDING_AUDIO) return updateWarning(room, true);
         room.pendingAudio++;
         void queue(room, "mutations", async () => {
           try {
@@ -168,7 +180,7 @@ export async function createRooms(mode: Mode, now: () => number) {
             const caption = await saveCaption(room, store, phase, { [source]: text, [target]: "" });
             if (caption && !phase.aborted) translate(caption, context);
           } catch {
-            if (!phase.aborted) warn(room, "transcription", true);
+            if (!phase.aborted) updateWarning(room, true);
           } finally {
             room.pendingAudio--;
           }
@@ -415,13 +427,25 @@ export async function createRooms(mode: Mode, now: () => number) {
       });
     },
 
-    async stream(room: Room, fail: (error: unknown) => void) {
+    async stream(room: Room, connection: Connection, fail: (error: unknown) => void) {
       if (mode.demo || !mode.streaming || !room.session.stream || !room.recordingId) {
         throw new HttpError(409, "Recording is not available for this session.");
       }
       const { store, streaming } = mode;
       const { recordingId } = room;
       const phase = room.phase.signal;
+      if (room.recording?.captureId === connection.captureId) {
+        if (room.recording.attempt >= connection.attempt) throw new HttpError(409, "Outdated connection.");
+        await room.recording.release();
+      }
+      const released = Promise.withResolvers<void>();
+      const recording = {
+        ...connection,
+        release() {
+          fail(new HttpError(409, "The microphone reconnected."));
+          return released.promise;
+        },
+      };
       const file = await queue(room, "mutations", async () => {
         assertLive(room, phase);
         if (room.recording) throw new HttpError(409, "Another host is recording.");
@@ -436,7 +460,7 @@ export async function createRooms(mode: Mode, now: () => number) {
           phase.throwIfAborted();
         }
         clearTimeout(room.disconnected);
-        room.recording = file;
+        room.recording = recording;
         return file;
       });
       const abort = () => {
@@ -447,10 +471,10 @@ export async function createRooms(mode: Mode, now: () => number) {
       function close() {
         phase.removeEventListener("abort", abort);
         return queue(room, "mutations", async () => {
-          if (room.recording !== file) return;
+          if (room.recording !== recording) return;
           room.recording = undefined;
           if (room.speech) room.disconnected = setTimeout(() => stopSpeech(room), 10_000);
-          await file.close();
+          await file.close().finally(released.resolve);
         });
       }
       return {
@@ -553,6 +577,7 @@ function runtimeRoom(stored: StoredRoom): Room {
     activity: {},
     translations: Promise.resolve(),
     pendingTranslations: 0,
+    translationGap: 0,
     translation: new AbortController(),
   };
 }
