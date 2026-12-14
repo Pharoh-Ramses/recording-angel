@@ -1,8 +1,25 @@
 import { useEffect, useState } from "react";
-import { event, sessionCode, type SessionEvent } from "@angel/protocol";
-import { apiOrigin } from "./api";
+import { event, sessionCode, type Caption, type SessionEvent } from "@angel/protocol";
+import { socketUrl } from "./api";
 
-type Room = Extract<SessionEvent, { type: "snapshot" }>;
+export type Room = Extract<SessionEvent, { type: "snapshot" }>;
+
+function addCaption(room: Room, caption: Caption): Room {
+  const { captions, session } = room;
+  const index = captions.findIndex((line) => line.id === caption.id);
+  if (index >= 0) {
+    const updated = captions.slice();
+    updated[index] = caption;
+    return { ...room, captions: updated };
+  }
+  // A translation can arrive after its source has left the history.
+  if (captions.length && caption.id < captions[captions.length - 1].id) return room;
+  return {
+    ...room,
+    captions: [...captions.slice(-99), caption],
+    draft: caption[session.target] ? room.draft : undefined,
+  };
+}
 
 export function useRoom(code: string, host = false) {
   const [room, setRoom] = useState<Room>();
@@ -23,8 +40,7 @@ export function useRoom(code: string, host = false) {
     let stopped = false;
 
     function connect() {
-      const url = new URL(`/sessions/${code}/ws`, apiOrigin());
-      url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+      const url = socketUrl(code, "ws");
       if (host) url.searchParams.set("host", "1");
       socket = new WebSocket(url);
       socket.onmessage = ({ data }) => {
@@ -44,12 +60,14 @@ export function useRoom(code: string, host = false) {
                 return {
                   ...current,
                   transcribing: message.transcribing,
+                  draft: message.draft,
+                  warning: message.warning,
                   session: { ...current.session, status: message.status },
                 };
               case "listeners":
                 return { ...current, listeners: message.listeners };
               case "caption":
-                return { ...current, captions: [...current.captions.slice(-99), message.caption] };
+                return addCaption(current, message.caption);
             }
           });
         }
@@ -62,6 +80,9 @@ export function useRoom(code: string, host = false) {
           return;
         }
         setConnection("retrying");
+        setRoom(
+          (current) => current && { ...current, draft: undefined, transcribing: false, warning: undefined },
+        );
         timer = window.setTimeout(connect, Math.min(1000 * 2 ** attempt++, 10000));
       };
     }

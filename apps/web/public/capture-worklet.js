@@ -1,7 +1,8 @@
 class CaptureProcessor extends AudioWorkletProcessor {
-  constructor() {
+  constructor({ processorOptions }) {
     super();
-    this.frame = new Float32Array(Math.round(sampleRate / 25));
+    this.frame = new Float32Array(processorOptions.frameSamples);
+    this.silence = new Float32Array(128);
     this.used = 0;
     this.port.onmessage = () => {
       this.done = true;
@@ -12,8 +13,7 @@ class CaptureProcessor extends AudioWorkletProcessor {
 
   process(inputs) {
     if (this.done) return false;
-    const mono = inputs[0][0];
-    if (!mono) return true;
+    const mono = inputs[0][0] ?? this.silence;
     for (let i = 0; i < mono.length; i++) {
       this.frame[this.used++] = mono[i];
       if (this.used === this.frame.length) {

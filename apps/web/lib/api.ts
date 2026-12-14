@@ -7,12 +7,19 @@ import {
   type Language,
   type Post,
 } from "@angel/protocol";
+import { openRecording } from "./recording";
 
 export type GetToken = () => Promise<string | null>;
 
 export function apiOrigin() {
   const configured = process.env.NEXT_PUBLIC_API_URL;
   return configured || `${window.location.protocol}//${window.location.hostname}:3001`;
+}
+
+export function socketUrl(code: string, endpoint: "stream" | "ws") {
+  const url = new URL(`/sessions/${code}/${endpoint}`, apiOrigin());
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  return url;
 }
 
 export class ApiError extends Error {
@@ -54,22 +61,23 @@ async function request(
   return response;
 }
 
-export function hostApi(getToken: GetToken) {
+export function hostApi(getToken: GetToken, demo = false) {
   const post = (path: string, body?: string | Blob) => request("/sessions" + path, "POST", getToken, body);
 
   return {
     async create(title: string, source: Language, target: Language) {
-      return session.parse(
-        await (
-          await post("", JSON.stringify({ title, source, target, saveTranscript: true, formatPost: true }))
-        ).json(),
-      );
+      const consent = demo ? {} : { saveTranscript: true, formatPost: true, recordAudio: true };
+      const response = await post("", JSON.stringify({ title, source, target, ...consent }));
+      return session.parse(await response.json());
     },
     async command(code: string, operation: "pause" | "resume" | "end") {
       return session.parse(await (await post(`/${code}/${operation}`)).json());
     },
     async upload(code: string, wav: Blob) {
       await post(`/${code}/audio`, wav);
+    },
+    record(code: string, onError: (message: string) => void, onRetry: (retrying: boolean) => void) {
+      return openRecording(socketUrl(code, "stream"), getToken, onError, onRetry);
     },
   };
 }

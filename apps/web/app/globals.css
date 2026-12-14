@@ -631,6 +631,28 @@ input.code::placeholder {
   font-size: 0.78em;
   color: var(--muted);
 }
+.draft {
+  color: var(--blue);
+}
+.draft p::after {
+  content: "";
+  display: inline-block;
+  margin-inline-start: 0.2em;
+  height: 0.95em;
+  width: 2px;
+  vertical-align: -0.08em;
+  background: currentColor;
+}
+.translation-progress {
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 15px;
+}
+.caption-warning[role="alert"] {
+  margin: 0;
+  border-radius: 0;
+  padding: 10px 20px;
+}
 .waiting {
   font-size: 17px;
   text-align: center;

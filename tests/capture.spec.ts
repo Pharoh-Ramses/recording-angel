@@ -2,14 +2,14 @@ import { execFileSync } from "node:child_process";
 import { test, expect } from "@playwright/test";
 
 test("microphone interruption flushes a final WAV and releases the device", async ({ page }) => {
-  const bundle = execFileSync("bun", ["build", "apps/web/lib/capture.ts", "--target=browser"]);
+  const bundle = execFileSync("bun", ["build", "apps/web/lib/microphone.ts", "--target=browser"]);
   await page.route("**/capture.js", (route) =>
     route.fulfill({ body: bundle, contentType: "text/javascript" }),
   );
   await page.goto("/");
   const result = await page.evaluate(async () => {
     const path = "/capture.js";
-    const { startCapture }: typeof import("../apps/web/lib/capture") = await import(path);
+    const { openMicrophone }: typeof import("../apps/web/lib/microphone") = await import(path);
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     navigator.mediaDevices.getUserMedia = async () => stream;
     const track = stream.getAudioTracks()[0];
@@ -20,14 +20,23 @@ test("microphone interruption flushes a final WAV and releases the device", asyn
     const received = new Promise<void>((resolve) => {
       ready = resolve;
     });
-    const microphone = await startCapture({
-      onLevel(value) {
+    const microphone = await openMicrophone(
+      {
+        async upload(_, chunk) {
+          chunks.push(chunk);
+        },
+        record() {
+          throw new Error("Legacy sessions must upload WAVs.");
+        },
+      },
+      (value) => {
         levels.push(value);
         if (value > 0.2) ready();
       },
-      onError: (message) => errors.push(message),
-      onChunk: (chunk) => chunks.push(chunk),
-    });
+      (message) => errors.push(message),
+      () => {},
+    );
+    microphone.connect({ code: "FEEDBACK" });
     await received;
     track.dispatchEvent(new Event("ended"));
     await Promise.all([microphone.stop(), microphone.stop()]);

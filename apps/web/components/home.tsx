@@ -40,13 +40,14 @@ export function Home(access: Access) {
   const [dialog, setDialog] = useState<"start" | "help" | "join" | null>(null);
   const [session, setSession] = useState<Session>();
   const [busy, setBusy] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
   const [error, setError] = useState("");
   const level = useRef(0);
   const signedIn = access.mode === "clerk" && !!access.userId;
   const [resumeCode, setResumeCode] = useState("");
   const mic = useRef<Microphone | null>(null);
   const demo = access.mode === "demo";
-  const api = hostApi(access.mode === "clerk" ? access.getToken : async () => (demo ? "demo" : null));
+  const api = hostApi(access.mode === "clerk" ? access.getToken : async () => (demo ? "demo" : null), demo);
   const key = "host:" + (access.mode === "clerk" ? access.userId : access.mode);
 
   useEffect(() => {
@@ -85,7 +86,7 @@ export function Home(access: Access) {
     try {
       if (meeting && !demo) {
         level.current = 0;
-        mic.current = await openMicrophone(api, setLevel, interrupt);
+        mic.current = await openMicrophone(api, setLevel, interrupt, setReconnecting);
       }
       const started = meeting
         ? await api.create(meeting.title, meeting.source, meeting.target)
@@ -93,7 +94,7 @@ export function Home(access: Access) {
       sessionStorage.setItem(key, started.code);
       setSession(started);
       setDialog(null);
-      mic.current?.connect(started.code);
+      mic.current?.connect(started);
     } catch (err) {
       await mic.current?.stop();
       mic.current = null;
@@ -111,6 +112,7 @@ export function Home(access: Access) {
     return (
       <Studio
         {...{ session, api, mic, level, setLevel, error, setError, interrupt, es }}
+        {...{ reconnecting, setReconnecting }}
         onFinish={() => {
           sessionStorage.removeItem(key);
           setResumeCode("");
@@ -230,17 +232,32 @@ export function Home(access: Access) {
             </p>
           ) : (
             <SessionForm es={es} start={start} busy={busy}>
-              <p className="hint">
-                {demo
-                  ? es
+              {demo ? (
+                <p className="hint">
+                  {es
                     ? "Esta demostración usa subtítulos de ejemplo. El micrófono permanecerá apagado."
-                    : "This demo uses sample captions. Your microphone stays off."
-                  : es
-                    ? "Pide permiso al orador. Groq procesa el audio. Al terminar, podemos enviar la transcripción a Grok de xAI para crear el título, resumir la reunión y separar los párrafos. Guardamos el texto en ambos idiomas hasta que lo elimines. Quien tenga el código puede leer y guardar la transcripción durante la sesión."
-                    : "Get the speaker’s permission. Groq processes audio. After the session, we may send the transcript to xAI’s Grok for a title, summary and paragraph breaks. We keep the bilingual text until you delete it. Anyone with the code can read and save the transcript during the session."}
-              </p>
+                    : "This demo uses sample captions. Your microphone stays off."}
+                </p>
+              ) : (
+                <>
+                  <p className="hint" id="recording-notice">
+                    {es
+                      ? "Pide permiso a quienes participen. Al activar el micrófono, aceptas que guardemos temporalmente todo el audio, incluidos los silencios. Grok de xAI lo transcribe en vivo y de nuevo al terminar. Groq traduce el texto y puede transcribir el audio si Grok no está disponible."
+                      : "Get everyone’s permission. By going live, you agree that we’ll temporarily store all audio, including silence. xAI’s Grok transcribes it live and again after the session. Groq translates the text and may transcribe audio when Grok is unavailable."}
+                  </p>
+                  <p className="hint" id="retention-notice">
+                    {es
+                      ? "Eliminamos el audio al terminar el procesamiento o, a más tardar, 24 horas después de que termine la sesión. Guardamos el texto en ambos idiomas hasta que lo elimines. Durante la sesión, cualquiera con el código puede leerlo y guardarlo."
+                      : "We delete the audio after processing or within 24 hours of the session ending, whichever comes first. We keep the bilingual transcript until you delete it. Anyone with the code can read and save it during the session."}
+                  </p>
+                </>
+              )}
               {error && <p role="alert">{error}</p>}
-              <button disabled={busy} className="primary full">
+              <button
+                disabled={busy}
+                className="primary full"
+                aria-describedby={demo ? undefined : "recording-notice retention-notice"}
+              >
                 <Radio />
                 {busy
                   ? es
