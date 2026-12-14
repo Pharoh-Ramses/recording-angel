@@ -24,17 +24,17 @@ async function provider(fetch: (request: Request) => Promise<Response>) {
   );
   const rebuild = grokRebuild({
     grokKey: "grok",
-    groqKey: "groq",
     grokBase: server.url.origin,
-    groqBase: server.url.origin,
     keyterms: ["Class", "Bogotá"],
   });
   return () => rebuild(path, pair, new AbortController().signal);
 }
 
-function completion(translations: unknown[], finish_reason = "stop") {
+function completion(translations: unknown[], status = "completed") {
+  const text = JSON.stringify({ translations });
   return Response.json({
-    choices: [{ finish_reason, message: { content: JSON.stringify({ translations }) } }],
+    status,
+    output: [{ type: "message", content: [{ type: "output_text", text }] }],
   });
 }
 
@@ -58,12 +58,18 @@ test("uploads the entire PCM last, then translates bounded groups of sentences w
       expect(pcm.equals(Buffer.from(await file.arrayBuffer()))).toBe(true);
       return Response.json({ duration: pcm.length / 32000, text: lines.join(" ") });
     }
-    expect(new URL(request.url).pathname).toBe("/chat/completions");
-    expect(request.headers.get("authorization")).toBe("Bearer groq");
+    expect(new URL(request.url).pathname).toBe("/responses");
+    expect(request.headers.get("authorization")).toBe("Bearer grok");
     const payload = await request.json();
-    expect(payload.messages[0].content).toContain("English");
-    expect(payload.messages[0].content).toContain("Spanish");
-    const group = JSON.parse(payload.messages[1].content);
+    expect(payload).toMatchObject({
+      model: "grok-4.3",
+      store: false,
+      reasoning: { effort: "none" },
+      text: { format: { name: "translations", type: "json_schema", strict: true } },
+    });
+    expect(payload.instructions).toContain("English");
+    expect(payload.instructions).toContain("Spanish");
+    const group = JSON.parse(payload.input);
     batches.push(group);
     return completion(group.lines.map(({ id }: { id: number }) => ({ id, text: `Número ${id}.` })));
   });
@@ -81,7 +87,7 @@ test("a long unpunctuated sentence never loses words at a batch boundary", async
   const text = "Welcome to the meeting ".repeat(500).trim();
   const rebuild = await provider(async (request) => {
     if (request.url.endsWith("/stt")) return Response.json({ duration: pcm.length / 32000, text });
-    const { lines } = JSON.parse((await request.json()).messages[1].content);
+    const { lines } = JSON.parse((await request.json()).input);
     return completion(lines);
   });
   expect((await rebuild()).map((line) => line.en).join(" ")).toBe(text);
@@ -94,7 +100,7 @@ test("rejects missing, duplicate, empty or truncated translations and provider f
     completion([a]),
     completion([a, a]),
     completion([a, { ...b, text: " " }]),
-    completion([a, b], "length"),
+    completion([a, b], "incomplete"),
     new Response("private details", { status: 429 }),
   ];
   const rebuild = await provider(async (request) => {
@@ -102,8 +108,8 @@ test("rejects missing, duplicate, empty or truncated translations and provider f
       return Response.json({ duration: pcm.length / 32000, text: "One. Two." });
     return results.shift()!;
   });
-  const count = results.length;
-  for (let i = 0; i < count; i++) await expect(rebuild()).rejects.toThrow(/Groq/);
+  while (results.length > 1) await expect(rebuild()).rejects.toThrow(/Grok transcript translation/);
+  await expect(rebuild()).rejects.toThrow("Grok transcript translation: HTTP 429");
 });
 
 test("a truncated transcription cannot replace the live transcript", async () => {

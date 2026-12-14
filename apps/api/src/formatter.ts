@@ -6,16 +6,20 @@ import {
   type LanguagePair,
   type Post,
 } from "@angel/protocol";
+import { GrokError, grokText } from "./grok-text";
 import { languageName } from "./languages";
 
 const heading = {
   type: "object",
-  properties: { title: { type: "string" }, summary: { type: "string" } },
+  properties: {
+    title: { type: "string", minLength: 1, maxLength: 160 },
+    summary: { type: "string", minLength: 1, maxLength: 600 },
+  },
   required: ["title", "summary"],
   additionalProperties: false,
 };
 
-const format = (source: Language, target: Language) => ({
+const format = (source: Language, target: Language, count: number) => ({
   type: "json_schema",
   name: "talk_outline",
   strict: true,
@@ -24,7 +28,13 @@ const format = (source: Language, target: Language) => ({
     properties: {
       [source]: heading,
       [target]: heading,
-      starts: { type: "array", items: { type: "integer" } },
+      starts: {
+        type: "array",
+        minItems: 1,
+        maxItems: count,
+        prefixItems: [{ type: "integer", const: 1 }],
+        items: { type: "integer", minimum: 1, maximum: count },
+      },
     },
     required: [source, target, "starts"],
     additionalProperties: false,
@@ -39,45 +49,26 @@ Write a short, descriptive title for the meeting (at most 160 characters). Focus
 Use standard capitalization for each language. Preserve the spelling and capitalization of proper names, people and book titles in the title and summary.
 Summarize the main idea in one or two plain sentences (at most 600 characters). Use only details from the transcript. Do not invent names, quotes, speakers, or details.
 Write both the title and summary in natural ${languageName(source)} ("${source}") and ${languageName(target)} ("${target}"). Express the same idea idiomatically in each language.
-Divide the transcript into readable paragraphs at changes of thought, topic, or speaker. Return only the ascending numbers of captions that start paragraphs, including 1. Keep sentence fragments together. Do not reproduce the transcript.`;
+Divide the transcript into short paragraphs of about 3 to 5 sentences. Start a paragraph at each change of thought, topic, or speaker. Return the strictly increasing caption numbers that start paragraphs, beginning with 1. Keep sentence fragments together. Do not reproduce the transcript.`;
 
-type Completion = {
-  status?: string;
-  output?: { type: string; content?: { type: string; text?: string }[] }[];
-};
-
-export function grokFormatter(apiKey: string, baseUrl = "https://api.x.ai/v1") {
+export function grokFormatter(apiKey: string, baseUrl?: string) {
+  const complete = grokText(apiKey, baseUrl);
   return async (
     { source, target }: LanguagePair,
     captions: Caption[],
     signal: AbortSignal,
   ): Promise<Post> => {
     const input = captions.map((caption, i) => [i + 1, caption[source]]);
-    const response = await fetch(baseUrl + "/responses", {
-      method: "POST",
-      headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
-      redirect: "error",
-      signal: AbortSignal.any([signal, AbortSignal.timeout(90_000)]),
-      body: JSON.stringify({
-        model: "grok-4.3",
-        reasoning: { effort: "low" },
-        store: false,
+    const text = await complete(
+      {
+        stage: "formatting",
         instructions: instructions(source, target),
         input: JSON.stringify(input),
-        text: { format: format(source, target) },
-        max_output_tokens: 8192,
-      }),
-    });
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw new Error(`Grok formatting returned HTTP ${response.status}`);
-    }
-
+        format: format(source, target, captions.length),
+      },
+      signal,
+    );
     try {
-      const result = (await response.json()) as Completion;
-      const message = result.output?.find((item) => item.type === "message");
-      const text = message?.content?.find((item) => item.type === "output_text")?.text;
-      if (result.status !== "completed" || !text) throw new Error();
       const outline = JSON.parse(text);
       const { starts } = outline;
       if (
@@ -85,9 +76,17 @@ export function grokFormatter(apiKey: string, baseUrl = "https://api.x.ai/v1") {
         starts[0] !== 1 ||
         starts.some((n, i) => !Number.isInteger(n) || n > captions.length || (i > 0 && n <= starts[i - 1]))
       )
-        throw new Error();
+        throw new GrokError("formatting", "invalid paragraph boundaries");
 
       const breaks = new Set(starts);
+      // Some outlines only mark major topics. Break long sections at complete sentences.
+      let length = 0;
+      for (const [index, caption] of captions.entries()) {
+        if (breaks.has(index + 1)) length = 0;
+        const line = caption[source]!;
+        length += line.length;
+        if (length >= 500 && /[.!?。！？؟।][”’"')\]]*$/u.test(line)) breaks.add(index + 2);
+      }
       const body = (language: Language) => captionBody(captions, language, (i) => breaks.has(i + 1));
       const article = post.parse({
         [source]: { ...outline[source], body: body(source) },
@@ -95,8 +94,9 @@ export function grokFormatter(apiKey: string, baseUrl = "https://api.x.ai/v1") {
       });
       if (!article[source]?.summary || !article[target]?.summary) throw new Error();
       return article;
-    } catch {
-      throw new Error("Grok returned an invalid talk outline.");
+    } catch (error) {
+      if (error instanceof GrokError) throw error;
+      throw new GrokError("formatting", "invalid talk outline");
     }
   };
 }

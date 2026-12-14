@@ -10,6 +10,7 @@ import {
 import { readWav, type AudioProvider } from "./audio";
 import type { Rebuild } from "./batch";
 import { grokStream } from "./grok";
+import { failureReason } from "./grok-text";
 import { HttpError } from "./http";
 import { startPosts, type PostFormatter } from "./posts";
 import { CAPTION_LIMIT, ENDED_RETENTION_MS, type Store, type StoredRoom } from "./store";
@@ -64,7 +65,7 @@ export type Mode =
   | {
       demo: false;
       store: Store;
-      provider: AudioProvider;
+      provider: AudioProvider | undefined;
       formatPost?: PostFormatter;
       streaming?: Streaming;
       recordingDirectory?: string;
@@ -154,8 +155,11 @@ export async function createRooms(mode: Mode, now: () => number) {
           publish(room, { type: "caption", caption });
           if (caption.id > room.translationGap) room.translationGap = 0;
           updateWarning(room);
-        } catch {
-          if (!signal.aborted) missed();
+        } catch (error) {
+          if (!signal.aborted) {
+            console.warn("Live translation failed", code, caption.id, failureReason(error));
+            missed();
+          }
         } finally {
           room.pendingTranslations--;
         }
@@ -170,7 +174,12 @@ export async function createRooms(mode: Mode, now: () => number) {
           }
         });
       },
-      warning: (failed) => updateWarning(room, failed),
+      warning(failed) {
+        if (failed && room.activity.warning !== "transcription") {
+          console.warn("Live speech stream interrupted", code);
+        }
+        updateWarning(room, failed);
+      },
       commit(text) {
         if (room.pendingAudio >= MAX_PENDING_AUDIO) return updateWarning(room, true);
         room.pendingAudio++;
@@ -497,7 +506,7 @@ export async function createRooms(mode: Mode, now: () => number) {
             stopSpeech(room);
             await room.mutations;
             if (room.pendingTranslations && !phase.aborted)
-              await Promise.race([room.translations, Bun.sleep(1000)]);
+              await Promise.race([room.translations, Bun.sleep(4000)]);
             return file.offset;
           } finally {
             await close();
@@ -511,6 +520,7 @@ export async function createRooms(mode: Mode, now: () => number) {
       if (mode.demo) throw new HttpError(409, "Demo sessions do not accept audio.");
       if (room.session.stream) throw new HttpError(409, "This session requires streaming audio.");
       const { store, provider } = mode;
+      if (!provider) throw new HttpError(503, "Clip transcription is unavailable. Start a new session.");
       const phase = room.phase.signal;
       assertLive(room, phase);
       if (room.pendingAudio >= MAX_ROOM_PENDING_AUDIO || pendingAudio >= MAX_PENDING_AUDIO) {

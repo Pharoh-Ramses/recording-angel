@@ -242,8 +242,8 @@ export function Home(access: Access) {
                 <>
                   <p className="hint" id="recording-notice">
                     {es
-                      ? "Pide permiso a quienes participen. Con Grok activado, grabamos todo el audio, incluidos los silencios. Grok de xAI lo transcribe en vivo y de nuevo al terminar. Groq traduce el texto. Sin Grok, Groq transcribe fragmentos cortos y no guardamos el audio."
-                      : "Get everyone’s permission before going live. With Grok enabled, we record all audio, including silence. xAI’s Grok transcribes it live and again after the session. Groq translates the text. Without Grok, Groq transcribes short clips and we don’t store audio."}
+                      ? "Pide permiso a quienes participen. Con Grok activado, grabamos todo el audio, incluidos los silencios. Grok de xAI transcribe y traduce la sesión en vivo y de nuevo al terminar. Sin Grok, Groq transcribe y traduce fragmentos cortos y no guardamos el audio."
+                      : "Get everyone’s permission before going live. With Grok enabled, we record all audio, including silence. xAI’s Grok transcribes and translates the session live and again after it ends. Without Grok, Groq transcribes and translates short clips and we don’t store audio."}
                   </p>
                   <p className="hint" id="retention-notice">
                     {es

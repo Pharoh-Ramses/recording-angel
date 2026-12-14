@@ -382,3 +382,25 @@ test("finishing earlier translations cannot hide a later gap in the queue", asyn
   await viewer.wait((entry) => entry.type === "caption" && entry.caption.es === "translated 14");
   expect(await app.viewer().next()).not.toHaveProperty("warning");
 });
+
+test("a last translation taking over a second reaches listeners before the host finishes", async () => {
+  const app = await fixture(async () => {
+    await Bun.sleep(1100);
+    return "Hasta mañana.";
+  });
+  const viewer = app.viewer();
+  const writer = await app.writer();
+  await writer.next();
+  writer.socket.send(frame(0, 1, 2));
+  await writer.next();
+  await app.grok("See you tomorrow.");
+  writer.socket.send(JSON.stringify({ type: "finish" }));
+  expect(await writer.next()).toEqual({ type: "finished", offset: 2 });
+  await app.post(app.path + "/end");
+  const last = await viewer.wait(
+    (message) =>
+      (message.type === "caption" && !!message.caption.es) ||
+      (message.type === "status" && message.status === "ended"),
+  );
+  expect(last).toMatchObject({ type: "caption", caption: { es: "Hasta mañana." } });
+});

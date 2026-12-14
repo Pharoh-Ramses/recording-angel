@@ -2,9 +2,10 @@ import { verifyToken } from "@clerk/backend";
 import { createClient } from "@libsql/client";
 import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
-import { groqProvider, groqTranslator } from "./audio";
+import { groqProvider } from "./audio";
 import { grokRebuild } from "./batch";
 import { grokFormatter } from "./formatter";
+import { grokTranslator } from "./grok-text";
 import { startApi } from "./server";
 import { openStore } from "./store";
 
@@ -33,7 +34,8 @@ async function startFromEnv(env: NodeJS.ProcessEnv) {
   const clerkKey = env.CLERK_SECRET_KEY?.trim();
   const groqKey = env.GROQ_API_KEY?.trim();
   const grokKey = env.GROK_API_KEY?.trim();
-  if (!clerkKey || !groqKey) throw new Error("CLERK_SECRET_KEY and GROQ_API_KEY are required in live mode.");
+  if (!clerkKey || (!grokKey && !groqKey))
+    throw new Error("Live mode requires CLERK_SECRET_KEY and either GROK_API_KEY or GROQ_API_KEY.");
   const databaseUrl = env.TURSO_DATABASE_URL?.trim() || "file:local.db";
   const authToken = env.TURSO_AUTH_TOKEN?.trim();
   if (!databaseUrl.startsWith("file:") && !authToken) {
@@ -57,7 +59,7 @@ async function startFromEnv(env: NodeJS.ProcessEnv) {
       mode: {
         demo: false,
         store,
-        provider: groqProvider(groqKey),
+        provider: groqKey ? groqProvider(groqKey) : undefined,
         formatPost: grokKey ? grokFormatter(grokKey) : undefined,
         recordingDirectory: directory,
         streaming: grokKey
@@ -65,8 +67,8 @@ async function startFromEnv(env: NodeJS.ProcessEnv) {
               directory,
               key: grokKey,
               keyterms,
-              translate: groqTranslator(groqKey),
-              rebuild: grokRebuild({ grokKey, groqKey, keyterms }),
+              translate: grokTranslator(grokKey),
+              rebuild: grokRebuild({ grokKey, keyterms }),
             }
           : undefined,
         verifyOwner: clerkOwnerVerifier(clerkKey, webOrigin),

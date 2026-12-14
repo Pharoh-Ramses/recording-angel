@@ -110,3 +110,38 @@ test("outlines and paragraph spacing follow the meeting's Japanese and French pa
     await server.stop(true);
   }
 });
+
+test("long sections use the same sentence breaks in both languages and preserve every fragment", async () => {
+  const long = [
+    { id: 1, en: "We all agree. ".repeat(30).trim(), es: "Estamos de acuerdo." },
+    { id: 2, en: "The next project ".repeat(6).trim(), es: "El próximo proyecto" },
+    { id: 3, en: "is a new library.", es: "es una biblioteca nueva." },
+    { id: 4, en: "Thank you.", es: "Gracias." },
+  ];
+  const server = Bun.serve({
+    port: 0,
+    async fetch(request) {
+      const payload = await request.json();
+      const { en, es, starts } = payload.text.format.schema.properties;
+      expect(en.properties.title.maxLength).toBe(160);
+      expect(es.properties.summary.maxLength).toBe(600);
+      expect(starts.items.maximum).toBe(long.length);
+      return Response.json(completion({ ...outline, starts: [1] }));
+    },
+  });
+  try {
+    const format = grokFormatter("key", server.url.origin);
+    const result = await format({ source: "en", target: "es" }, long, new AbortController().signal);
+    for (const lang of ["en", "es"] as const) {
+      expect(result[lang]?.body.split("\n\n")).toEqual([
+        long
+          .slice(0, 3)
+          .map((line) => line[lang])
+          .join(" "),
+        long[3]![lang],
+      ]);
+    }
+  } finally {
+    await server.stop(true);
+  }
+});

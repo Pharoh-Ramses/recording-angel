@@ -619,6 +619,7 @@ input.code::placeholder {
   line-height: 1.47;
   overflow-wrap: anywhere;
   overscroll-behavior: contain;
+  overflow-anchor: none;
 }
 .captions:focus-visible {
   outline-offset: -4px;
@@ -630,6 +631,14 @@ input.code::placeholder {
   margin-top: 0.22em;
   font-size: 0.78em;
   color: var(--muted);
+}
+.captions .translation {
+  color: var(--muted);
+}
+.captions .translation.current {
+  color: var(--ink);
+  /* Emphasize new words without changing line breaks as they become history. */
+  -webkit-text-stroke: 0.025em currentColor;
 }
 .draft {
   color: var(--blue);
@@ -645,6 +654,7 @@ input.code::placeholder {
 }
 .translation-progress {
   margin-top: 10px;
+  min-height: 1.47em;
   color: var(--muted);
   font-size: 15px;
 }
