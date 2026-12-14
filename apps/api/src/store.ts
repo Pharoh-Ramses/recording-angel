@@ -21,6 +21,7 @@ const DAILY_API_REQUESTS = 12_000;
 
 export type StoredRoom = {
   session: Session;
+  recordingId?: string;
   ownerId: string;
   expiresAt: number;
   captions: Caption[];
@@ -93,7 +94,7 @@ function enqueuePosts(code?: string) {
   return {
     sql: `UPDATE recording_posts SET state = 'pending' WHERE state = 'waiting'
       AND code IN (SELECT code FROM sessions WHERE status = 'ended'${code === undefined ? "" : " AND code = ?"})
-      AND EXISTS (SELECT 1 FROM captions WHERE captions.code = recording_posts.code)`,
+      AND (audio = 'pcm' OR EXISTS (SELECT 1 FROM captions WHERE captions.code = recording_posts.code))`,
     args: code === undefined ? [] : [code],
   };
 }
@@ -114,7 +115,7 @@ export async function openStore(db: Client, now: number) {
       "CREATE INDEX IF NOT EXISTS groq_requests_day_owner ON groq_requests (day, owner_id)",
       "CREATE TABLE IF NOT EXISTS recordings (code TEXT PRIMARY KEY, share_token TEXT UNIQUE)",
       `CREATE TABLE IF NOT EXISTS recording_posts (
-        code TEXT PRIMARY KEY, job_id TEXT, last_retry_at INTEGER,
+        code TEXT PRIMARY KEY, job_id TEXT, last_retry_at INTEGER, audio TEXT,
         state TEXT NOT NULL CHECK (state IN ('waiting', 'pending', 'failed', 'ready')),
         content TEXT, revision INTEGER NOT NULL DEFAULT 0
       )`,
@@ -128,6 +129,10 @@ export async function openStore(db: Client, now: number) {
     ],
     "write",
   );
+  const posts = await db.execute("PRAGMA table_info(recording_posts)");
+  if (!posts.rows.some((row) => row.name === "audio")) {
+    await db.execute("ALTER TABLE recording_posts ADD COLUMN audio TEXT");
+  }
   // Legacy captions were stored in English/Spanish order regardless of which was spoken.
   const columns = await db.execute("PRAGMA table_info(sessions)");
   if (!columns.rows.some((row) => row.name === "target")) {
@@ -157,7 +162,11 @@ export async function openStore(db: Client, now: number) {
     async load(now: number): Promise<StoredRoom[]> {
       const [rooms, captions] = await db.batch(
         [
-          ["SELECT * FROM sessions WHERE expires_at > ?", [now - ENDED_RETENTION_MS]],
+          [
+            `SELECT s.*, CASE WHEN p.audio IS NOT NULL THEN p.job_id END AS recording_id
+              FROM sessions s LEFT JOIN recording_posts p USING (code) WHERE s.expires_at > ?`,
+            [now - ENDED_RETENTION_MS],
+          ],
           [
             `SELECT c.code, c.id, c.original, c.translation, s.source, s.target FROM sessions s JOIN captions c
               ON c.code = s.code AND c.id >= COALESCE((
@@ -177,14 +186,20 @@ export async function openStore(db: Client, now: number) {
         byCode.set(code, list);
       }
       return rooms!.rows.map((row) => ({
-        session: sessionSchema.parse({ ...row, demo: false, startedAt: row.started_at }),
+        session: sessionSchema.parse({
+          ...row,
+          demo: false,
+          startedAt: row.started_at,
+          ...(row.recording_id && { stream: true }),
+        }),
+        ...(row.recording_id && { recordingId: String(row.recording_id) }),
         ownerId: String(row.owner_id),
         expiresAt: Number(row.expires_at),
         captions: byCode.get(String(row.code)) ?? [],
       }));
     },
 
-    async create({ session, ownerId, expiresAt }: StoredRoom, formatPost = false) {
+    async create({ session, ownerId, expiresAt, recordingId }: StoredRoom, formatPost = false) {
       const results = await db.batch(
         [
           [
@@ -194,9 +209,14 @@ export async function openStore(db: Client, now: number) {
           ...(formatPost
             ? [
                 {
-                  sql: `INSERT INTO recording_posts (code, job_id, state)
-                  SELECT ?, ?, 'waiting' WHERE NOT EXISTS (SELECT 1 FROM sessions WHERE code = ?)`,
-                  args: [session.code, crypto.randomUUID(), session.code],
+                  sql: `INSERT INTO recording_posts (code, job_id, state, audio)
+                  SELECT ?, ?, 'waiting', ? WHERE NOT EXISTS (SELECT 1 FROM sessions WHERE code = ?)`,
+                  args: [
+                    session.code,
+                    recordingId ?? crypto.randomUUID(),
+                    recordingId ? "pcm" : null,
+                    session.code,
+                  ],
                 },
               ]
             : []),
@@ -264,6 +284,15 @@ export async function openStore(db: Client, now: number) {
       return updated!.rowsAffected === 1;
     },
 
+    async translateCaption(code: string, id: number, translation: string) {
+      await db.execute({
+        sql: `UPDATE captions SET translation = ? WHERE code = ? AND id = ? AND translation = ''
+          AND EXISTS (SELECT 1 FROM recording_posts p
+            WHERE p.code = captions.code AND p.audio = 'pcm' AND p.state <> 'ready')`,
+        args: [translation, code, id],
+      });
+    },
+
     async talks(userId: string, now: number) {
       const result = await db.execute({
         sql: `${TALK_SUMMARY} ${TALK_ACCESS} ORDER BY s.started_at DESC, s.code`,
@@ -307,8 +336,8 @@ export async function openStore(db: Client, now: number) {
     async disableFormatting() {
       await db.batch(
         [
-          "UPDATE recording_posts SET state = 'failed' WHERE state = 'pending'",
-          "DELETE FROM recording_posts WHERE state = 'waiting'",
+          "UPDATE recording_posts SET state = 'failed' WHERE state = 'pending' AND audio IS NULL",
+          "DELETE FROM recording_posts WHERE state = 'waiting' AND audio IS NULL",
         ],
         "write",
       );
@@ -318,19 +347,23 @@ export async function openStore(db: Client, now: number) {
       const result = await db.execute({
         sql: `UPDATE recording_posts SET state = 'pending', last_retry_at = ?
           WHERE code = ? AND state = 'failed' AND (last_retry_at IS NULL OR last_retry_at <= ?)
-            AND code IN (SELECT code FROM sessions WHERE owner_id = ? AND status = 'ended')`,
-        args: [now, code, now - 60_000, userId],
+            AND EXISTS (SELECT 1 FROM sessions s WHERE s.code = recording_posts.code
+              AND s.owner_id = ? AND s.status = 'ended' AND (audio IS NOT 'pcm' OR s.expires_at > ?))`,
+        args: [now, code, now - 60_000, userId, now - DAY_MS],
       });
       return result.rowsAffected === 1;
     },
 
-    async nextPost() {
-      const next = "SELECT code FROM recording_posts WHERE state = 'pending' ORDER BY rowid LIMIT 1";
+    async nextPost(canRebuild = true) {
+      const next = `SELECT code FROM recording_posts WHERE state = 'pending'
+        ${canRebuild ? "" : "AND audio IS NOT 'pcm'"} ORDER BY rowid LIMIT 1`;
       const [job, captions] = await db.batch(
         [
-          `SELECT s.code, s.source, s.target, p.job_id FROM sessions s JOIN recording_posts p USING (code)
+          `SELECT s.code, s.source, s.target, s.expires_at, p.job_id, p.audio
+            FROM sessions s JOIN recording_posts p USING (code)
             WHERE s.code = (${next})`,
-          `SELECT id, original, translation FROM captions WHERE code = (${next}) ORDER BY id`,
+          `SELECT id, original, translation FROM captions JOIN recording_posts p USING (code)
+            WHERE code = (${next}) AND p.audio IS NOT 'pcm' ORDER BY id`,
         ],
         "read",
       );
@@ -340,9 +373,51 @@ export async function openStore(db: Client, now: number) {
       return {
         code: String(row.code),
         jobId: String(row.job_id),
+        audioUntil: row.audio === "pcm" ? Number(row.expires_at) + DAY_MS : null,
         pair,
         captions: captions!.rows.map((caption) => readCaption(caption, pair)),
       };
+    },
+
+    async saveRebuild(code: string, jobId: string, pair: LanguagePair, captions: Caption[]) {
+      const pending = `code = ? AND job_id = ? AND state = 'pending' AND audio = 'pcm'`;
+      const lines = captions.map((line) => [line.id, line[pair.source], line[pair.target]]);
+      const [, , updated] = await db.batch(
+        [
+          [
+            `DELETE FROM captions WHERE code = ? AND EXISTS (SELECT 1 FROM recording_posts WHERE ${pending})`,
+            [code, code, jobId],
+          ],
+          [
+            `INSERT INTO captions (code, id, original, translation)
+              SELECT ?, value ->> 0, value ->> 1, value ->> 2 FROM json_each(?)
+              WHERE EXISTS (SELECT 1 FROM recording_posts WHERE ${pending})`,
+            [code, JSON.stringify(lines), code, jobId],
+          ],
+          [`UPDATE recording_posts SET audio = 'rebuilt' WHERE ${pending}`, [code, jobId]],
+        ],
+        "write",
+      );
+      return updated!.rowsAffected === 1;
+    },
+
+    async retainedRecordings(now: number) {
+      const [, retained] = await db.batch(
+        [
+          [
+            `UPDATE recording_posts SET state = 'failed' WHERE audio = 'pcm' AND state = 'pending'
+              AND EXISTS (SELECT 1 FROM sessions s WHERE s.code = recording_posts.code AND s.expires_at <= ?)`,
+            [now - DAY_MS],
+          ],
+          [
+            `SELECT p.job_id, s.expires_at FROM recording_posts p JOIN sessions s USING (code)
+              WHERE p.audio = 'pcm' AND p.state <> 'ready' AND s.expires_at > ?`,
+            [now - DAY_MS],
+          ],
+        ],
+        "write",
+      );
+      return new Map(retained!.rows.map((row) => [String(row.job_id), Number(row.expires_at) + DAY_MS]));
     },
 
     async finishPost(code: string, jobId: string, post: Post | null) {
