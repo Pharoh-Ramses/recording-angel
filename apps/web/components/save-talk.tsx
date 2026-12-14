@@ -3,9 +3,11 @@
 import { ClerkProvider, useAuth, useClerk } from "@clerk/nextjs";
 import { Bookmark, BookmarkCheck } from "lucide-react";
 import { useEffect, useState } from "react";
+import type { Language } from "@angel/protocol";
+import { readerText } from "@/lib/reader-text";
 import { ApiError, libraryApi } from "@/lib/api";
 
-type SaveProps = { code: string; es: boolean };
+type SaveProps = { code: string; language: Language };
 
 export function SaveTalk(props: SaveProps) {
   if (!process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY) return null;
@@ -16,7 +18,8 @@ export function SaveTalk(props: SaveProps) {
   );
 }
 
-function SaveButton({ code, es }: SaveProps) {
+function SaveButton({ code, language }: SaveProps) {
+  const text = readerText[language];
   const { getToken, isLoaded, userId } = useAuth();
   const clerk = useClerk();
   const [state, setState] = useState<"ready" | "saving" | "saved" | "closed" | "failed">("ready");
@@ -79,26 +82,12 @@ function SaveButton({ code, es }: SaveProps) {
       {state === "saved" ? (
         <a href={`/library/${code}`} target="_blank" rel="noreferrer">
           <BookmarkCheck size={18} />
-          {es ? "Guardado" : "Saved"}
+          {text.saved}
         </a>
       ) : (
         <button disabled={!isLoaded || state === "saving" || state === "closed"} onClick={save}>
           <Bookmark size={18} />
-          {state === "failed"
-            ? es
-              ? "Reintentar"
-              : "Retry save"
-            : state === "closed"
-              ? es
-                ? "Sesión finalizada"
-                : "Session ended"
-              : state === "saving"
-                ? es
-                  ? "Guardando…"
-                  : "Saving…"
-                : es
-                  ? "Guardar discurso"
-                  : "Save talk"}
+          {text[state]}
         </button>
       )}
     </div>

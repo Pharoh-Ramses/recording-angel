@@ -11,7 +11,7 @@ const library = host<Store, Action, null, Snapshot>({
   async open() {
     const store = await openStore(createClient({url:"file::memory:"}), 0);
     await store.create({
-      session: {code,title:"Meeting",source:"en",status:"live",demo:false,startedAt:1},
+      session: {code,title:"Meeting",source:"en",target:"es",status:"live",demo:false,startedAt:1},
       ownerId:"host",captions:[],expiresAt:100,
     });
     await store.saveTalk(code,"reader",2);

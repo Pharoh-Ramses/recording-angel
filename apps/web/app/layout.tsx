@@ -6,7 +6,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Recording Angel",
-  description: "Follow church meetings with live English and Spanish captions.",
+  description: "Share live captions and translations for meetings with a link or QR code.",
   icons: { icon: "/moroni.webp" },
   robots: { index: false, follow: false },
   referrer: "no-referrer",

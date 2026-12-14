@@ -3,16 +3,16 @@ import { expect, test } from "@playwright/test";
 test("a host can find, read, edit, and delete a rehearsal in the dashboard", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("link", { name: "Dashboard" }).click();
-  await expect(page.getByText("Your first talk")).toBeVisible();
+  await expect(page.getByText("Your first meeting")).toBeVisible();
   await page.getByRole("link", { name: "New session" }).click();
   await page.getByLabel("Meeting name").fill("Ward conference");
   await page.getByRole("button", { name: "Start demo" }).click();
-  await expect(page.getByText(/Welcome, brothers/).first()).toBeVisible();
+  await expect(page.getByText(/Welcome, everyone/).first()).toBeVisible();
   await page.getByRole("button", { name: "End session" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "End session" }).click();
-  await page.getByRole("link", { name: "View talk" }).click();
+  await page.getByRole("link", { name: "View transcript" }).click();
   await expect(page.getByRole("article")).toContainText("Ward conference");
-  await page.getByRole("button", { name: "Edit talk" }).click();
+  await page.getByRole("button", { name: "Edit transcript" }).click();
   await page.getByLabel("Title", { exact: true }).fill("Taking care of our neighbors");
   await page.getByLabel("Summary").fill("A reflection on serving our community.");
   await page.getByLabel("Transcript").fill("Welcome to the meeting.\n\nHow can we serve?");
@@ -25,21 +25,21 @@ test("a host can find, read, edit, and delete a rehearsal in the dashboard", asy
   await expect(page.getByText("How can we serve?", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Both languages" }).click();
   await expect(page.getByText("¿Cómo podemos servir?", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Edit talk" }).click();
+  await page.getByRole("button", { name: "Edit transcript" }).click();
   await page.getByLabel("Title", { exact: true }).fill("Discard this");
   await page.getByRole("button", { name: "Cancel" }).click();
-  await page.getByRole("link", { name: "My talks" }).click();
+  await page.getByRole("link", { name: "My meetings" }).click();
   await page.getByRole("button", { name: /Saved/ }).click();
   await expect(page.getByText("Taking care of our neighbors")).toHaveCount(0);
   await page.getByRole("button", { name: /Hosted/ }).click();
   await page.getByRole("searchbox").fill("unrelated talk");
-  await expect(page.getByText("No matching talks.")).toBeVisible();
+  await expect(page.getByText("No matching meetings.")).toBeVisible();
   await page.getByRole("searchbox").fill("ward conference");
   await expect(page.getByText("A reflection on serving our community.")).toBeVisible();
   await page.getByText("Taking care of our neighbors").click();
-  await page.getByRole("button", { name: "Delete talk" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Delete talk" }).click();
-  await expect(page.getByText("Your first talk")).toBeVisible();
+  await page.getByRole("button", { name: "Delete transcript" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete transcript" }).click();
+  await expect(page.getByText("Your first meeting")).toBeVisible();
 });
 
 test("shared posts display the corrected text on a phone without host controls", async ({ page }) => {

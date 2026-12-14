@@ -58,10 +58,10 @@ export function hostApi(getToken: GetToken) {
   const post = (path: string, body?: string | Blob) => request("/sessions" + path, "POST", getToken, body);
 
   return {
-    async create(title: string, source: Language) {
+    async create(title: string, source: Language, target: Language) {
       return session.parse(
         await (
-          await post("", JSON.stringify({ title, source, saveTranscript: true, formatPost: true }))
+          await post("", JSON.stringify({ title, source, target, saveTranscript: true, formatPost: true }))
         ).json(),
       );
     },

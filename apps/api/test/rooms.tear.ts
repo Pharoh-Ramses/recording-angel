@@ -14,9 +14,9 @@ async function open() {
   const clock = { time: 0 };
   const now = () => clock.time;
   const store = await openStore(createClient({url:"file::memory:"}), now());
-  const session: Session = { code, title:"Meeting", source:"en", startedAt:0, status:"live", demo:false };
+  const session: Session = { code, title:"Meeting", source:"en", target:"es", startedAt:0, status:"live", demo:false };
   await store.create({session,ownerId:"host",expiresAt:20*minute,captions:[]});
-  await store.saveCaption(code,20*minute,{id:1,en:"Welcome",es:"Bienvenidos"});
+  await store.saveCaption(session,20*minute,{id:1,en:"Welcome",es:"Bienvenidos"});
   const rooms = await createRooms({demo:false,store,provider:async()=>null,verifyOwner:async()=>null},now);
   return { rooms, store, clock, room: rooms.owned(code,"host") };
 }

@@ -1,4 +1,4 @@
-import type { Caption, Session, SessionEvent } from "@angel/protocol";
+import type { Caption, Session, SessionEvent, Language } from "@angel/protocol";
 import { readWav, type AudioProvider } from "./audio";
 import { HttpError } from "./http";
 import { startPosts, type PostFormatter } from "./posts";
@@ -26,6 +26,7 @@ type Room = StoredRoom & {
   mutations: Promise<unknown>;
   uploads: Promise<unknown>;
   pendingAudio: number;
+  transcribing: boolean;
   demoTimer?: ReturnType<typeof setTimeout>;
 };
 
@@ -72,7 +73,9 @@ export async function createRooms(mode: Mode, now: () => number) {
     room.demoTimer = setTimeout(() => {
       if (stopped || room.session.status !== "live" || now() >= room.expiresAt) return;
       const id = (room.captions.at(-1)?.id ?? 0) + 1;
-      addCaption(room, { id, ...DEMO_CAPTIONS[(id - 1) % DEMO_CAPTIONS.length]! });
+      const { source, target } = room.session;
+      const sample = DEMO_CAPTIONS[(id - 1) % DEMO_CAPTIONS.length]!;
+      addCaption(room, { id, [source]: sample[source], [target]: sample[target] });
       scheduleDemo(room, 3000);
     }, delay);
   }
@@ -88,6 +91,7 @@ export async function createRooms(mode: Mode, now: () => number) {
     if (!mode.demo) await mode.store.status(room.session.code, status, expiresAt);
 
     room.phase.abort();
+    room.transcribing = false;
     clearTimeout(room.demoTimer);
     room.phase = new AbortController();
     room.session = { ...room.session, status };
@@ -173,7 +177,7 @@ export async function createRooms(mode: Mode, now: () => number) {
       });
     },
 
-    async create(input: Pick<Session, "source" | "title">, ownerId: string, formatPost?: true) {
+    async create(input: Pick<Session, "source" | "target" | "title">, ownerId: string, formatPost?: true) {
       const startedAt = now();
       const active = [...rooms.values()].filter(
         (room) => room.session.status !== "ended" && startedAt < room.expiresAt,
@@ -242,6 +246,7 @@ export async function createRooms(mode: Mode, now: () => number) {
         session: room.session,
         captions: room.captions,
         listeners: room.listeners,
+        ...(room.transcribing && { transcribing: true }),
       });
       if (!peer.host) {
         for (const other of room.peers) {
@@ -293,19 +298,26 @@ export async function createRooms(mode: Mode, now: () => number) {
             throw new HttpError(429, "Daily audio limit reached.");
           }
           assertLive(room, phase);
+          room.transcribing = true;
+          publish(room, { type: "status", status: "live", transcribing: true });
           let text: Awaited<ReturnType<AudioProvider>>;
           try {
-            text = await provider(wav, room.session.source, phase);
+            text = await provider(wav, room.session, phase);
           } catch (error) {
             assertLive(room, phase);
             logFailure(error);
             throw new HttpError(502, "Audio processing failed.");
+          } finally {
+            if (!phase.aborted) {
+              room.transcribing = false;
+              publish(room, { type: "status", status: "live", transcribing: false });
+            }
           }
           await queue(room, "mutations", async () => {
             assertLive(room, phase);
             const expiresAt = expireAt(room.session, now());
             const caption = text && { ...text, id: (room.captions.at(-1)?.id ?? 0) + 1 };
-            if (!(await store.saveCaption(room.session.code, expiresAt, caption))) {
+            if (!(await store.saveCaption(room.session, expiresAt, caption))) {
               throw new HttpError(409, "Session is no longer live for this upload.");
             }
             room.expiresAt = expiresAt;
@@ -339,6 +351,7 @@ function runtimeRoom(stored: StoredRoom): Room {
     mutations: Promise.resolve(),
     uploads: Promise.resolve(),
     pendingAudio: 0,
+    transcribing: false,
   };
 }
 
@@ -354,23 +367,59 @@ function logFailure(error: unknown) {
 
 const DEMO_CAPTIONS = [
   {
-    en: "Welcome, brothers and sisters. We are glad you are here today.",
-    es: "Bienvenidos, hermanos y hermanas. Nos alegra que estén aquí hoy.",
+    en: "Welcome, everyone. I’m glad we could all meet today.",
+    es: "Bienvenidos. Me alegra que hayamos podido reunirnos hoy.",
+    ar: "أهلًا بالجميع. يسعدني أننا تمكنّا من الاجتماع اليوم.",
+    de: "Herzlich willkommen. Ich freue mich, dass wir heute alle zusammenkommen konnten.",
+    fr: "Bienvenue à tous. Je suis ravi que nous ayons pu nous réunir aujourd’hui.",
+    hi: "आप सभी का स्वागत है। मुझे खुशी है कि आज हम सब मिल सके।",
+    it: "Benvenuti a tutti. Mi fa piacere che oggi siamo riusciti a riunirci.",
+    ja: "皆さん、ようこそ。今日こうして集まれてうれしいです。",
+    ko: "여러분, 환영합니다. 오늘 이렇게 다 같이 만나서 반갑습니다.",
+    pt: "Boas-vindas a todos. Fico feliz que tenhamos conseguido nos reunir hoje.",
+    vi: "Chào mừng mọi người. Tôi rất vui vì hôm nay chúng ta có thể gặp nhau.",
+    zh: "欢迎大家。很高兴今天能和大家相聚。",
   },
   {
-    en: "Thank you for the kindness you show to one another in our ward.",
-    es: "Gracias por la bondad que se muestran unos a otros en nuestro barrio.",
+    en: "Thank you for sending in your ideas for the new library.",
+    es: "Gracias por enviarnos sus ideas para la nueva biblioteca.",
+    ar: "شكرًا لإرسال أفكاركم للمكتبة الجديدة.",
+    de: "Vielen Dank für Ihre Ideen für die neue Bibliothek.",
+    fr: "Merci de nous avoir envoyé vos idées pour la nouvelle bibliothèque.",
+    hi: "नई लाइब्रेरी के लिए अपने सुझाव भेजने के लिए धन्यवाद।",
+    it: "Grazie per averci inviato le vostre idee per la nuova biblioteca.",
+    ja: "新しい図書館について、アイデアをお寄せいただきありがとうございます。",
+    ko: "새 도서관을 위한 아이디어를 보내 주셔서 감사합니다.",
+    pt: "Agradeço a todos pelas ideias que enviaram para a nova biblioteca.",
+    vi: "Cảm ơn mọi người đã gửi ý tưởng cho thư viện mới.",
+    zh: "感谢大家为新图书馆提出建议。",
   },
   {
-    en: "This week, the stake invited us to look for someone we can serve.",
-    es: "Esta semana, la estaca nos invitó a buscar a alguien a quien podamos servir.",
+    en: "Many of you asked for a quiet place to study.",
+    es: "Muchos pidieron un lugar tranquilo para estudiar.",
+    ar: "طلب كثير منكم مكانًا هادئًا للدراسة.",
+    de: "Viele von Ihnen wünschen sich einen ruhigen Ort zum Lernen.",
+    fr: "Vous avez été nombreux à demander un endroit calme pour étudier.",
+    hi: "आप में से कई लोगों ने पढ़ाई के लिए एक शांत जगह की माँग की थी।",
+    it: "Molti di voi hanno chiesto un posto tranquillo per studiare.",
+    ja: "静かに勉強できる場所がほしいというご意見が多く寄せられました。",
+    ko: "많은 분들이 조용히 공부할 수 있는 공간을 요청하셨습니다.",
+    pt: "Muitos de vocês pediram um lugar tranquilo para estudar.",
+    vi: "Nhiều người đã đề nghị có một nơi yên tĩnh để học tập.",
+    zh: "很多人希望有一个安静的学习空间。",
   },
   {
-    en: "A simple visit or a phone call can help someone feel remembered.",
-    es: "Una simple visita o llamada puede ayudar a alguien a sentir que lo tienen presente.",
+    en: "Let’s look at the plans together and hear your questions.",
+    es: "Veamos los planos juntos y escuchemos sus preguntas.",
+    ar: "لنطّلع معًا على المخططات ونستمع إلى أسئلتكم.",
+    de: "Schauen wir uns die Pläne gemeinsam an und besprechen wir Ihre Fragen.",
+    fr: "Regardons les plans ensemble, puis nous écouterons vos questions.",
+    hi: "आइए, हम मिलकर नक्शे देखें और आपके सवाल सुनें।",
+    it: "Guardiamo insieme i progetti e ascoltiamo le vostre domande.",
+    ja: "一緒に図面を見ながら、皆さんのご質問を伺いましょう。",
+    ko: "함께 설계도를 보면서 여러분의 질문을 들어 보겠습니다.",
+    pt: "Vamos analisar as plantas juntos e ouvir as suas perguntas.",
+    vi: "Hãy cùng xem bản vẽ và lắng nghe các câu hỏi của mọi người.",
+    zh: "我们一起看看设计图，再听听大家的问题。",
   },
-  {
-    en: "May we carry that spirit of service with us after this meeting.",
-    es: "Que sigamos cultivando ese espíritu de servicio después de esta reunión.",
-  },
-] satisfies Omit<Caption, "id">[];
+] satisfies Record<Language, string>[];

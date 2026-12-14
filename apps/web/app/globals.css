@@ -3,6 +3,7 @@
   --blue: #305c87;
   --muted: #536578;
   --paper: #fffcf6;
+  --meeting-art: url("/sermon-on-the-mount.webp");
   --line: #d7dbd9;
   --serif: "Newsreader Variable", Georgia, serif;
   font-family: "DM Sans Variable", sans-serif;
@@ -44,8 +45,8 @@ summary,
 .eyebrow,
 .status,
 .count,
-.meter,
-.panel-title span,
+.activity,
+.panel-title > span,
 .controls,
 .sizing {
   display: inline-flex;
@@ -153,10 +154,23 @@ svg {
 }
 .landing {
   min-height: max(100svh, 640px);
-  background:
-    linear-gradient(170deg, #fffaf1f2 10%, #fff8ed70 44%, transparent 72%),
-    url("/salt-lake-temple.webp") center/100% 100% no-repeat;
+  background: #fff9ed;
   overflow: hidden;
+  position: relative;
+  isolation: isolate;
+}
+.landing::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  bottom: 0;
+  right: 0;
+  width: min(84%, max(1024px, 162svh));
+  aspect-ratio: 1.6;
+  background:
+    linear-gradient(90deg, #fff9ed 0.5%, #fff9ed80 20%, transparent 41%),
+    linear-gradient(#fff9ed 1%, #fff9edcc 8%, transparent 24%),
+    var(--meeting-art) right bottom / cover;
 }
 .site-header {
   display: flex;
@@ -222,8 +236,8 @@ summary::-webkit-details-marker {
   border-radius: 9px;
 }
 .hero {
-  margin: clamp(44px, 9.4svh, 145px) 0 0 9vw;
-  width: 54%;
+  margin: clamp(44px, 9.4svh, 145px) 0 0 7.5vw;
+  width: 45%;
   padding-bottom: 115px;
 }
 .eyebrow,
@@ -249,7 +263,7 @@ summary::-webkit-details-marker {
 .hero p {
   color: #34485e;
   font-size: clamp(18px, 1.56vw, 25px);
-  max-width: 22.5em;
+  max-width: 21em;
   line-height: 1.5;
   letter-spacing: -0.012em;
   text-wrap: pretty;
@@ -331,6 +345,20 @@ select {
   padding: 13px;
   margin-top: 8px;
 }
+.language-pair {
+  margin-top: 20px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: end;
+  gap: 6px;
+}
+.language-pair .icon {
+  margin-bottom: 4px;
+  color: var(--blue);
+}
+.language-pair select {
+  padding-inline: 10px;
+}
 input.code {
   font-size: 24px;
   letter-spacing: 0.16em;
@@ -364,9 +392,7 @@ input.code::placeholder {
 }
 .workspace {
   min-height: 100svh;
-  background:
-    linear-gradient(#fff8ebea, #fffbf5e3),
-    url("/salt-lake-temple.webp") center bottom/cover fixed;
+  background: linear-gradient(#fffaf1, #fcf3e3);
 }
 .workspace .site-header {
   padding: 20px 5vw;
@@ -391,22 +417,103 @@ input.code::placeholder {
   font: 520 clamp(34px, 4.2vw, 53px)/1.05 var(--serif);
   letter-spacing: -0.045em;
   margin: 12px 0 0;
+  text-wrap: balance;
   overflow-wrap: anywhere;
 }
 .count,
-.meter,
 .panel-title,
 .text-link,
 .expand {
   font-size: 15px;
   font-weight: 590;
 }
-.meter {
-  gap: 5px;
-  margin-right: 5px;
+.count {
+  background: #e6efeb;
+  color: #215e50;
+  border-radius: 99px;
+  font-variant-numeric: tabular-nums;
+  padding: 9px 15px;
+  gap: 8px;
+  white-space: nowrap;
 }
-.meter meter {
-  width: 55px;
+.share-feedback {
+  display: flex;
+  gap: 10px 24px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  margin-top: 20px;
+}
+.reader-status {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.reader-status .count {
+  padding: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 13px;
+  gap: 5px;
+}
+.processing {
+  font-size: 14px;
+  letter-spacing: normal;
+  text-transform: none;
+  font-weight: 560;
+}
+.activity {
+  font-size: 14px;
+  color: var(--muted);
+  min-height: 30px;
+  gap: 12px;
+}
+.activity[data-active="true"] {
+  color: #1b725a;
+}
+.waveform {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+}
+.waveform span {
+  height: 28px;
+  width: 3px;
+  border-radius: 3px;
+  background: currentColor;
+  transition: transform 90ms linear;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .waveform[data-demo="true"] span {
+    animation: sample-wave 1.3s ease-in-out infinite;
+  }
+  .processing {
+    animation: processing 1s ease-in-out infinite alternate;
+  }
+}
+@keyframes sample-wave {
+  0%,
+  100% {
+    transform: scaleY(0.15);
+  }
+  25% {
+    transform: scaleY(0.65);
+  }
+  45% {
+    transform: scaleY(0.28);
+  }
+  65% {
+    transform: scaleY(0.95);
+  }
+}
+@keyframes processing {
+  to {
+    opacity: 0.65;
+  }
+}
+.studio-head > div:first-child {
+  min-width: 0;
 }
 .controls {
   flex-shrink: 0;
@@ -477,8 +584,8 @@ input.code::placeholder {
   width: min(80vh, 90vw);
   text-align: center;
 }
-.wide svg:not(.close svg) {
-  width: min(55vh, 100%);
+.wide .share-code svg {
+  width: min(52dvh, 100%);
 }
 .wide .share-code strong {
   font-size: clamp(25px, 4vw, 50px);
@@ -494,11 +601,10 @@ input.code::placeholder {
 }
 .panel-title {
   border-bottom: 1px solid var(--line);
-  padding: 22px 30px;
-}
-.panel-title small {
-  color: var(--muted);
-  font-weight: 500;
+  padding: 18px 30px;
+  min-height: 67px;
+  flex-wrap: wrap;
+  gap: 5px 14px;
 }
 .feed {
   flex: 1;
@@ -529,7 +635,7 @@ input.code::placeholder {
   font-size: 17px;
   text-align: center;
   color: var(--muted);
-  margin: 12vh 0 0;
+  margin: min(12vh, 80px) 0 0;
 }
 .waiting svg {
   display: block;
@@ -620,35 +726,32 @@ footer {
 footer a {
   font-weight: 620;
 }
-@media (min-aspect-ratio: 2/1) {
-  .landing {
-    background-size:
-      cover,
-      100% auto;
-    background-position:
-      center,
-      center 58%;
-  }
+@media (min-aspect-ratio: 19/10) {
   .hero {
     margin-top: 4svh;
   }
 }
-@media (max-width: 1020px) {
+@media (max-width: 1260px) {
+  .landing::before {
+    width: 78%;
+  }
   .hero {
     margin-left: 6vw;
-    width: 61%;
+    width: 52%;
   }
   .hero p {
-    max-width: 21em;
+    max-width: min(20em, 42vw);
   }
   .actions {
     gap: 10px;
   }
   .actions button {
     font-size: 16px;
-    padding: 0 22px;
+    padding: 0 1.35vw;
     min-height: 54px;
   }
+}
+@media (max-width: 1020px) {
   .studio-panels {
     grid-template-columns: 300px 1fr;
   }
@@ -657,15 +760,26 @@ footer a {
     flex-direction: column;
   }
 }
-@media (max-aspect-ratio: 6/5) {
-  .landing {
-    background:
-      linear-gradient(#fff9ef 0%, #fff9ef 37%, #fff9ef60 52%, transparent 76%),
-      url("/salt-lake-temple.webp") 92% 100% / auto max(64%, 63vw) no-repeat,
-      #fff9ef;
+@media (max-aspect-ratio: 6/5), (max-width: 880px) {
+  .landing::before {
+    width: auto;
+    height: min(58%, 96vw);
+    background-image:
+      linear-gradient(90deg, #fff9ed 1%, transparent 26%), linear-gradient(#fff9ed 1%, transparent 25%),
+      var(--meeting-art);
   }
   .hero {
-    margin-top: 7svh;
+    margin: 6svh auto 0;
+    width: 94%;
+    text-align: center;
+    padding-bottom: min(46svh, 74vw);
+  }
+  .hero p {
+    margin: auto;
+    max-width: 22em;
+  }
+  .actions {
+    justify-content: center;
   }
 }
 @media (max-width: 760px) {
@@ -707,10 +821,6 @@ footer a {
   }
   .landing {
     min-height: max(100svh, 650px);
-    background:
-      linear-gradient(#fff9ef 0%, #fff8ed 37%, #fff6e8af 47%, transparent 70%),
-      url("/salt-lake-temple.webp") 92% 100% / auto 64% no-repeat,
-      #fff8ed;
   }
   .hero {
     margin: clamp(32px, 6svh, 62px) auto 0;
@@ -752,8 +862,12 @@ footer a {
     grid-template-columns: 1fr;
     gap: 18px;
   }
+  .studio-head h1 {
+    font-size: 30px;
+  }
   .studio {
     max-width: 540px;
+    padding: 26px 0;
   }
   .share {
     padding: 22px 28px;
@@ -762,12 +876,13 @@ footer a {
     width: 210px;
   }
   .preview {
-    min-height: 390px;
+    grid-row: 1;
+    min-height: clamp(300px, 46dvh, 410px);
   }
   .panel-title {
-    padding: 20px;
+    padding: 12px 20px;
   }
-  .panel-title span {
+  .panel-title > span {
     gap: 5px;
   }
   .reader-head {
@@ -788,6 +903,7 @@ footer a {
     font-size: 33px;
   }
   .count {
+    padding: 7px 10px;
     font-size: 14px;
     gap: 5px;
   }
@@ -813,12 +929,8 @@ footer a {
   .hero {
     margin-top: 18px;
   }
-  .landing {
-    background-image:
-      linear-gradient(#fff9ef 0%, #fff8ed 45%, transparent 72%), url("/salt-lake-temple.webp");
-    background-size:
-      auto,
-      auto max(56%, 63vw);
+  .landing::before {
+    height: min(53%, 96vw);
   }
 }
 @media (max-width: 380px) {
@@ -839,13 +951,42 @@ footer a {
   .actions {
     gap: 7px;
   }
-  .panel-title small {
-    max-width: 80px;
+  .language-pair {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 12px;
+  }
+  .language-pair .icon {
+    grid-area: 1 / 2 / 3;
+    align-self: center;
+    transform: rotate(90deg);
+    margin: 18px 0 0;
+    border: 1px solid var(--line);
+  }
+
+  .controls .compact {
+    font-size: 14px;
+    padding: 0 12px;
+  }
+  .reader-head h1 {
+    font-size: 26px;
+  }
+  .reader .language summary svg:first-child {
+    display: none;
+  }
+  .count {
+    padding: 6px;
+    font-size: 13px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
   * {
     transition: none !important;
+  }
+  .waveform span {
+    transform: scaleY(0.2) !important;
+  }
+  .waveform span:nth-child(even) {
+    transform: scaleY(0.55) !important;
   }
 }
 
@@ -866,6 +1007,18 @@ footer a {
 .save-talk button {
   min-height: 42px;
   gap: 5px;
+}
+.reader-status .status {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+.reader .status:is(:lang(ar), :lang(hi)) {
+  font-size: 14px;
+  letter-spacing: normal;
+}
+.reader-panel[dir="rtl"] .save-talk {
+  float: left;
+  margin: -12px 8px 0 0;
 }
 .reader-head h1 {
   clear: both;

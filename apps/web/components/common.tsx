@@ -1,21 +1,23 @@
 import { Check, ChevronDown, Globe, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { Language } from "@angel/protocol";
+import { languages, type Language, type LanguagePair } from "@angel/protocol";
 
-export const languages = { en: "English", es: "Español" };
+const interfaceLanguages: Language[] = ["en", "es"];
 
-export function useLanguage(initial: Language) {
-  const [language, setLanguage] = useState(initial);
+export function useLanguage(initial: Language, pair?: LanguagePair) {
+  const key = pair ? "captionLanguage" : "language";
+  const [preferred, setPreferred] = useState<string | null>(null);
+  const choices = pair ? [pair.source, pair.target] : interfaceLanguages;
+  const language = choices.find((code) => code === preferred) ?? initial;
   useEffect(() => {
-    const saved = localStorage.getItem("language");
-    setLanguage(saved === "en" || saved === "es" ? saved : initial);
-  }, [initial]);
+    setPreferred(localStorage.getItem(key));
+  }, [key]);
   useEffect(() => {
     document.documentElement.lang = language;
   }, [language]);
   function choose(value: Language) {
-    localStorage.setItem("language", value);
-    setLanguage(value);
+    localStorage.setItem(key, value);
+    setPreferred(value);
   }
   return [language, choose] as const;
 }
@@ -31,9 +33,11 @@ export function Brand() {
 
 export function LanguageMenu({
   language,
+  pair,
   onChange,
 }: {
   language: Language;
+  pair?: LanguagePair;
   onChange: (value: Language) => void;
 }) {
   const menu = useRef<HTMLDetailsElement>(null);
@@ -55,11 +59,11 @@ export function LanguageMenu({
     >
       <summary>
         <Globe size={19} />
-        {languages[language]}
+        <bdi lang={language}>{languages[language]}</bdi>
         <ChevronDown size={16} />
       </summary>
       <div>
-        {(["en", "es"] as const).map((value) => (
+        {(pair ? [pair.source, pair.target] : interfaceLanguages).map((value) => (
           <button
             lang={value}
             key={value}

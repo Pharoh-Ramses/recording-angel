@@ -2,47 +2,71 @@
 
 import { ArrowUpRight, Check, PenLine } from "lucide-react";
 import { useState } from "react";
-import type { Language, Post, SharedTranscript, Transcript } from "@angel/protocol";
+import {
+  captionBody,
+  languages,
+  language as languageCode,
+  type Language,
+  type Post,
+  type SharedTranscript,
+  type Transcript,
+} from "@angel/protocol";
 import type { LibraryClient } from "@/lib/api";
-import { languages } from "./common";
 import { TalkActions } from "./talk-actions";
 import { PostEditor } from "./post-editor";
 
 function readingCopy({ talk, captions, post }: SharedTranscript): Post {
   if (post) return post;
   function page(language: Language) {
-    const body = captions
-      .map((caption, i) => {
-        const previous = captions[i - 1];
-        const end = previous && /[.!?…][”"’]?$/.test(previous[talk.source]);
-        return (i === 0 ? "" : end ? "\n\n" : " ") + caption[language];
-      })
-      .join("");
+    const body = captionBody(captions, language, (i) =>
+      /[.!?…。！？؟।][”"’]?$/.test(captions[i - 1][talk.source]!),
+    );
     return { title: talk.title, summary: "", body };
   }
-  return { en: page("en"), es: page("es") };
+  return { [talk.source]: page(talk.source), [talk.target]: page(talk.target) };
 }
 
-export function Article({ language, transcript }: { language: Language; transcript: SharedTranscript }) {
+type ArticleProps = {
+  language: Language;
+  transcript: SharedTranscript;
+  reading: Language;
+  onRead: (language: Language) => void;
+};
+
+export function SharedArticle({ language, transcript }: Pick<ArticleProps, "language" | "transcript">) {
+  const [chosen, setChosen] = useState<Language>();
+  const { source, target } = transcript.talk;
+  const reading = chosen ?? (language === source ? source : target);
+  return <Article {...{ language, transcript, reading }} onRead={setChosen} />;
+}
+
+function Article({ language, transcript, reading, onRead }: ArticleProps) {
   const [both, setBoth] = useState(false);
   const es = language === "es";
-  const other = es ? "en" : "es";
   const { talk } = transcript;
+  const { source, target } = talk;
+  const other = reading === source ? target : source;
   const copy = readingCopy(transcript);
-  const { title, summary, body } = copy[language];
+  const { title, summary, body } = copy[reading]!;
   const date = new Date(talk.startedAt);
   const paragraphs = body.split(/\n\s*\n/);
-  const translation = both ? copy[other].body.split(/\n\s*\n/) : [];
+  const translation = both ? copy[other]!.body.split(/\n\s*\n/) : [];
   const paired = paragraphs.length === translation.length;
 
   return (
-    <article className="article" lang={language}>
+    <article className="article">
       <header>
         <time dateTime={date.toISOString()}>
           {new Intl.DateTimeFormat(language, { dateStyle: "long", timeStyle: "short" }).format(date)}
         </time>
-        <h1>{title}</h1>
-        {summary && <p className="standfirst">{summary}</p>}
+        <h1 lang={reading} dir="auto">
+          {title}
+        </h1>
+        {summary && (
+          <p className="standfirst" lang={reading} dir="auto">
+            {summary}
+          </p>
+        )}
         {talk.title !== title && <p className="meeting-name">{talk.title}</p>}
       </header>
       {!body ? (
@@ -52,7 +76,18 @@ export function Article({ language, transcript }: { language: Language; transcri
       ) : (
         <>
           <div className="reader-controls">
-            <span>{es ? "Transcripción" : "Transcript"}</span>
+            <select
+              className="reading-language"
+              value={reading}
+              aria-label={es ? "Idioma de la transcripción" : "Transcript language"}
+              onChange={(event) => onRead(languageCode.parse(event.currentTarget.value))}
+            >
+              {[source, target].map((lang) => (
+                <option key={lang} lang={lang} value={lang}>
+                  {languages[lang]}
+                </option>
+              ))}
+            </select>
             <button className="toggle" aria-pressed={both} onClick={() => setBoth(!both)}>
               <span>{both && <Check size={15} />}</span>
               {es ? "Ambos idiomas" : "Both languages"}
@@ -61,12 +96,18 @@ export function Article({ language, transcript }: { language: Language; transcri
           <div className="article-body">
             {paragraphs.map((paragraph, i) => (
               <div className="phrase" key={i}>
-                <p>{paragraph}</p>
-                {both && paired && <p lang={other}>{translation[i]}</p>}
+                <p lang={reading} dir="auto">
+                  {paragraph}
+                </p>
+                {both && paired && (
+                  <p lang={other} dir="auto">
+                    {translation[i]}
+                  </p>
+                )}
               </div>
             ))}
             {both && !paired && (
-              <section lang={other}>
+              <section lang={other} dir="auto">
                 <h2>{languages[other]}</h2>
                 {translation.map((paragraph, i) => (
                   <p className="phrase" key={i}>
@@ -96,6 +137,8 @@ export function TalkView({ transcript, language, api, onSave, onRetry }: ViewPro
   const [retry, setRetry] = useState<"idle" | "sending" | "error">("idle");
   const es = language === "es";
   const { talk } = transcript;
+  const [chosen, setChosen] = useState<Language>();
+  const reading = chosen ?? (language === talk.target ? talk.target : talk.source);
   const ended = talk.status === "ended";
   const owner = talk.role === "owner";
   const pending = talk.formatting === "pending";
@@ -116,7 +159,9 @@ export function TalkView({ transcript, language, api, onSave, onRetry }: ViewPro
     return (
       <PostEditor
         initial={editing.copy}
-        language={language}
+        pair={talk}
+        reading={reading}
+        es={es}
         onCancel={() => setEditing(undefined)}
         save={async (draft) => {
           const result = await api.edit(talk.code, editing.revision, draft);
@@ -146,7 +191,7 @@ export function TalkView({ transcript, language, api, onSave, onRetry }: ViewPro
               setEditing({ copy: readingCopy(transcript), revision: transcript.revision ?? 0 });
             }}
           >
-            <PenLine /> {es ? "Editar" : "Edit talk"}
+            <PenLine /> {es ? "Editar" : "Edit transcript"}
           </button>
         )}
         <TalkActions transcript={transcript} es={es} api={api} />
@@ -165,7 +210,7 @@ export function TalkView({ transcript, language, api, onSave, onRetry }: ViewPro
               ? "No se pudo iniciar. Espera un minuto y vuelve a intentarlo."
               : "Couldn’t start formatting. Wait a minute and try again."
             : es
-              ? "No se pudo dar formato al discurso. Puedes editar la transcripción original."
+              ? "No se pudo dar formato al texto. Puedes editar la transcripción original."
               : "Automatic formatting failed. You can still edit the original transcript."}
           {api.retry && (
             <button className="return" disabled={retry === "sending"} onClick={retryFormatting}>
@@ -179,7 +224,7 @@ export function TalkView({ transcript, language, api, onSave, onRetry }: ViewPro
           {es ? "Cambios guardados" : "Changes saved"}
         </p>
       )}
-      <Article transcript={transcript} language={language} />
+      <Article {...{ language, transcript, reading }} onRead={setChosen} />
     </>
   );
 }

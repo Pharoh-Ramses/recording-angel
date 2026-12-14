@@ -95,7 +95,7 @@ test("live uploads use Clerk ownership, validate WAVs, and publish Groq captions
   const creation = await create(url, owner, "es");
   expect(creation.status).toBe(201);
   const room = session.parse(await creation.json());
-  expect(room).toMatchObject({ demo: false, source: "es", status: "live" });
+  expect(room).toMatchObject({ demo: false, source: "es", target: "en", status: "live" });
 
   const viewer = connect(url, room.code);
   expect(await viewer.next()).toMatchObject({ type: "snapshot", captions: [], listeners: 1 });
@@ -123,10 +123,13 @@ test("live uploads use Clerk ownership, validate WAVs, and publish Groq captions
     type: "caption",
     caption: { id: 2, es: "Mensaje 2 de la estaca.", en: "Stake message 2." },
   };
-  expect(await viewer.next()).toEqual(caption1);
-  expect(await viewer.next()).toEqual(caption2);
-  expect(await host.next()).toEqual(caption1);
-  expect(await host.next()).toEqual(caption2);
+  for (const peer of [viewer, host]) {
+    for (const caption of [caption1, caption2]) {
+      expect(await peer.next()).toEqual({ type: "status", status: "live", transcribing: true });
+      expect(await peer.next()).toEqual({ type: "status", status: "live", transcribing: false });
+      expect(await peer.next()).toEqual(caption);
+    }
+  }
   expect((await first).status).toBe(204);
   expect((await second).status).toBe(204);
   expect(transcriptions).toEqual([1, 2]);
@@ -135,6 +138,9 @@ test("live uploads use Clerk ownership, validate WAVs, and publish Groq captions
   const inFlight = post(url, room.code, "audio", owner, wav(3));
   await until(() => transcriptions.length >= 3);
   expect(transcriptions).toEqual([1, 2, 3]);
+  expect(await viewer.next()).toMatchObject({ type: "status", transcribing: true });
+  const midClip = connect(url, room.code, true);
+  expect(await midClip.next()).toMatchObject({ type: "snapshot", transcribing: true });
   expect((await post(url, room.code, "end", owner)).status).toBe(200);
   expect(await viewer.next()).toEqual({ type: "status", status: "ended" });
   expect(await viewer.closed).toBe(1000);
@@ -183,6 +189,7 @@ test("restart bounds public replay and keeps full bilingual recordings for owner
         code: room.code,
         title: room.title,
         source: "en",
+        target: "es",
         startedAt: room.startedAt,
         status: "live",
         role,
@@ -192,6 +199,8 @@ test("restart bounds public replay and keeps full bilingual recordings for owner
     });
   }
   expect((await post(restarted.server.url, room.code, "audio", fixture.owner, wav(56))).status).toBe(204);
+  expect(await viewer.next()).toMatchObject({ type: "status", transcribing: true });
+  expect(await viewer.next()).toMatchObject({ type: "status", transcribing: false });
   expect(await viewer.next()).toMatchObject({ type: "caption", caption: { id: 53 } });
 
   now += 21 * 60_000;
@@ -214,7 +223,7 @@ test("restart bounds public replay and keeps full bilingual recordings for owner
   expect(await connect(archived, room.code).closed).toBe(4404);
   expectedCaptions.push({ id: 53, en: "Ward message 56.", es: "Mensaje 56 del barrio." });
   expect(await (await library(archived, `/shared/${token}`)).json()).toEqual({
-    talk: { title: room.title, source: "en", startedAt: room.startedAt },
+    talk: { title: room.title, source: "en", target: "es", startedAt: room.startedAt },
     captions: expectedCaptions,
   });
   expect(await (await library(archived, talk, "GET", fixture.other)).json()).toMatchObject({
@@ -256,11 +265,20 @@ test("library access, sharing, removal and deletion enforce owner and reader per
   const ownerList = await library(url, "/talks", "GET", owner);
   expect(ownerList.headers.get("cache-control")).toBe("no-store");
   expect(await ownerList.json()).toEqual([
-    { code: newer.code, title: newer.title, source: "en", startedAt: now, status: "live", role: "owner" },
+    {
+      code: newer.code,
+      title: newer.title,
+      source: "en",
+      target: "es",
+      startedAt: now,
+      status: "live",
+      role: "owner",
+    },
     {
       code: room.code,
       title: room.title,
       source: "es",
+      target: "en",
       startedAt: room.startedAt,
       status: "paused",
       role: "owner",
@@ -271,6 +289,7 @@ test("library access, sharing, removal and deletion enforce owner and reader per
       code: room.code,
       title: room.title,
       source: "es",
+      target: "en",
       startedAt: room.startedAt,
       status: "paused",
       role: "reader",
@@ -298,7 +317,7 @@ test("library access, sharing, removal and deletion enforce owner and reader per
   const publicResponse = await library(url, publicPath);
   expect(publicResponse.headers.get("cache-control")).toBe("no-store");
   expect(await publicResponse.json()).toEqual({
-    talk: { title: room.title, source: room.source, startedAt: room.startedAt },
+    talk: { title: room.title, source: room.source, target: room.target, startedAt: room.startedAt },
     captions: [{ id: 1, en: "Stake message 4.", es: "Mensaje 4 de la estaca." }],
   });
   expect((await library(url, share, "DELETE", owner)).status).toBe(204);
@@ -352,13 +371,20 @@ test("pre-feature meetings retain public behavior and age out without entering t
           [code, now, now + 1],
         ],
         ["INSERT INTO captions VALUES (?, 1, 'One', 'Uno')", [code]],
+        ["INSERT INTO sessions VALUES ('OLDROOM3', 'Sala', 'es', 'live', ?, 'user_host', ?)", [now, now + 1]],
+        "INSERT INTO captions VALUES ('OLDROOM3', 1, 'Two', 'Dos')",
       ],
       "write",
     );
     const live = await fixture.start(() => now);
     expect(await connect(live.server.url, code).next()).toMatchObject({
       type: "snapshot",
+      session: { source: "en", target: "es" },
       captions: [{ id: 1, en: "One", es: "Uno" }],
+    });
+    expect(await connect(live.server.url, "OLDROOM3").next()).toMatchObject({
+      session: { source: "es", target: "en" },
+      captions: [{ id: 1, en: "Two", es: "Dos" }],
     });
     expect(await (await library(live.server.url, "/talks", "GET", fixture.owner)).json()).toEqual([]);
     await error(await library(live.server.url, `${talk}/save`, "POST", fixture.other), 404);
@@ -383,7 +409,7 @@ test("pre-feature meetings retain public behavior and age out without entering t
   }
 });
 
-const BLOG_POST: Post = {
+const BLOG_POST = {
   en: { title: "Serving our neighbors", summary: "Small acts of service.", body: "Visit a neighbor." },
   es: {
     title: "Servir a nuestros vecinos",
@@ -396,9 +422,9 @@ test("opted-in talks format the full recording and publish owner edits to existi
   const fixture = await liveFixture();
   const { owner, other } = fixture;
   const generation = deferredPost();
-  const inputs: { source: string; captions: Caption[] }[] = [];
-  const api = await fixture.start(Date.now, (source, captions) => {
-    inputs.push({ source, captions });
+  const inputs: { source: string; target: string; captions: Caption[] }[] = [];
+  const api = await fixture.start(Date.now, ({ source, target }, captions) => {
+    inputs.push({ source, target, captions });
     return generation.promise;
   });
   const url = api.server.url;
@@ -415,6 +441,7 @@ test("opted-in talks format the full recording and publish owner edits to existi
   expect(inputs).toEqual([
     {
       source: "es",
+      target: "en",
       captions: Array.from({ length: 52 }, (_, index) => ({
         id: index + 1,
         en: `Stake message ${index + 4}.`,
@@ -446,6 +473,7 @@ test("opted-in talks format the full recording and publish owner edits to existi
   expect(published.talk).toEqual({
     title: "Sunday meeting",
     source: "es",
+    target: "en",
     startedAt: expect.any(Number),
     code,
     status: "ended",
@@ -479,7 +507,7 @@ test("opted-in talks format the full recording and publish owner edits to existi
     talk: { title: "Sunday meeting", preview: { ...preview, en: { title: "A visit", summary: "" } } },
   });
   expect(await (await library(url, `/shared/${token}`)).json()).toEqual({
-    talk: { title: "Sunday meeting", source: "es", startedAt: published.talk.startedAt },
+    talk: { title: "Sunday meeting", source: "es", target: "en", startedAt: published.talk.startedAt },
     captions: [],
     post: edited.post,
   });
@@ -502,7 +530,7 @@ test("only configured opt-ins with captions format, and a failure preserves the 
 
   const inputs: string[] = [];
   const api = await fixture.start(Date.now, async (_source, captions) => {
-    inputs.push(captions[0]!.en);
+    inputs.push(captions[0]!.en!);
     throw new Error("Provider failed");
   });
   const url = api.server.url;
@@ -523,7 +551,7 @@ test("only configured opt-ins with captions format, and a failure preserves the 
 
   await api.stop();
   const restarted = await fixture.start(Date.now, async (_source, captions) => {
-    inputs.push(captions[0]!.en);
+    inputs.push(captions[0]!.en!);
     return BLOG_POST;
   });
   const next = await recordedTalk(restarted.server.url, owner, 7);
@@ -624,7 +652,7 @@ test("restart recovers unfinished formatting and talks that expired while offlin
   const restarted = await fixture.start(
     () => now,
     async (_source, captions) => {
-      inputs.push(captions[0]!.en);
+      inputs.push(captions[0]!.en!);
       return BLOG_POST;
     },
   );
@@ -694,13 +722,21 @@ function library(url: URL, path: string, method = "GET", token?: string, origin?
   });
 }
 
-async function create(url: URL, token?: string, source = "en", saveTranscript = true, formatPost = false) {
+async function create(
+  url: URL,
+  token?: string,
+  source = "en",
+  saveTranscript = true,
+  formatPost = false,
+  target?: string,
+) {
   return fetch(new URL("/sessions", url), {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(token && { Authorization: `Bearer ${token}` }) },
     body: JSON.stringify({
       title: " Sunday meeting ",
       source,
+      target,
       saveTranscript: saveTranscript || undefined,
       formatPost: formatPost || undefined,
     }),
@@ -819,12 +855,14 @@ async function liveFixture() {
       if (path === "/audio/transcriptions") {
         const fields = await request.formData();
         expect(fields.get("model")).toBe("whisper-large-v3-turbo");
+        expect(fields.get("prompt")).toBeNull();
         const file = fields.get("file");
         if (!(file instanceof File)) throw new Error("Expected WAV file");
         expect(["audio/wav", "audio/x-wav"]).toContain(file.type);
         const id = new DataView(await file.arrayBuffer()).getUint16(44, true);
         transcriptions.push(id);
         if (id === 1 || id === 3) await Bun.sleep(id === 1 ? 180 : 350);
+        if (fields.get("language") === "fr") return Response.json({ text: "Bonjour à tous." });
         return Response.json({
           text: fields.get("language") === "es" ? `Mensaje ${id} de la estaca.` : `Ward message ${id}.`,
         });
@@ -832,15 +870,22 @@ async function liveFixture() {
       expect(path).toBe("/chat/completions");
       const payload = (await request.json()) as { messages: { role: string; content: string }[] };
       const source = payload.messages[1]!.content;
+      const direction = source.startsWith("Bonjour")
+        ? "French to Portuguese"
+        : source.startsWith("Mensaje")
+          ? "Spanish to English"
+          : "English to Spanish";
       expect(payload).toMatchObject({
         model: "openai/gpt-oss-120b",
         reasoning_effort: "low",
         include_reasoning: false,
         messages: [
-          { role: "system", content: expect.stringContaining("ward = barrio") },
+          { role: "system", content: expect.stringContaining(direction) },
           { role: "user", content: expect.any(String) },
         ],
       });
+      if (source.startsWith("Bonjour"))
+        return Response.json({ choices: [{ message: { content: "Olá a todos." } }] });
       const id = Number(source.match(/\d+/)?.[0]);
       translations.push(id);
       return Response.json({
@@ -893,3 +938,40 @@ async function liveFixture() {
     },
   };
 }
+
+test("a French to Portuguese meeting keeps its pair across restart, editing and sharing", async () => {
+  const fixture = await liveFixture();
+  const { owner } = fixture;
+  const api = await fixture.start();
+  const url = api.server.url;
+  await error(await create(url, owner, "fr", true, false, "fr"), 400);
+  await error(await create(url, owner, "fr", true, false, "xx"), 400);
+  await error(await create(url, owner, "xx", true, false, "pt"), 400);
+  const { code } = session.parse(await (await create(url, owner, "fr", true, false, "pt")).json());
+  expect((await post(url, code, "audio", owner, wav(4))).status).toBe(204);
+  await api.stop();
+  const restarted = (await fixture.start()).server.url;
+  const captions = [{ id: 1, fr: "Bonjour à tous.", pt: "Olá a todos." }];
+  expect(await connect(restarted, code).next()).toMatchObject({
+    session: { source: "fr", target: "pt" },
+    captions,
+  });
+  expect((await post(restarted, code, "end", owner)).status).toBe(200);
+  await error(await edit(restarted, code, owner, { revision: 0, post: BLOG_POST }), 400);
+  const article = {
+    fr: { title: "Réunion", summary: "Introduction", body: "Bonjour." },
+    pt: { title: "Reunião", summary: "Introdução", body: "Olá." },
+  };
+  expect((await edit(restarted, code, owner, { revision: 0, post: article })).status).toBe(200);
+  expect(await readTalk(restarted, code, owner)).toMatchObject({
+    talk: { preview: { pt: { title: "Reunião" }, fr: { title: "Réunion" } } },
+    captions,
+    post: article,
+  });
+  const { token } = await (await library(restarted, `/talks/${code}/share`, "POST", owner)).json();
+  expect(await (await library(restarted, `/shared/${token}`)).json()).toMatchObject({
+    talk: { source: "fr", target: "pt" },
+    captions: [],
+    post: article,
+  });
+});

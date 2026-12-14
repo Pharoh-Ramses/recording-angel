@@ -1,6 +1,8 @@
 # Recording Angel
 
-Follow a church meeting in Spanish, English, or both. A host signs in with Clerk, selects the speaker's language, and shares a QR code. Anyone with the link or eight-character code can read the captions without an account.
+Share live meeting captions with one link, a QR code or an eight-character code. A host signs in with Clerk and chooses the spoken language and one translation. Anyone can read either language or both without an account.
+
+Choose any two of Arabic, Chinese, English, French, German, Hindi, Italian, Japanese, Korean, Portuguese, Spanish and Vietnamese. Listener controls follow the selected caption language. The home screen, host tools and dashboard are available in English and Spanish.
 
 ## Try a rehearsal
 
@@ -11,13 +13,13 @@ bun install
 bun run demo
 ```
 
-1. Open [localhost:3000](http://localhost:3000). Choose **Start a session**, then **Start demo**.
-2. Select **Open listener view** in the host panel. English talks open in Spanish by default.
-3. Choose **Ambos idiomas** to see both languages. Adjust the text size with the plus and minus buttons.
+1. Open [localhost:3000](http://localhost:3000). Choose **Start a session**. Try the default English-to-Spanish pair or pick two languages, then choose **Start demo**.
+2. Select **Open listener view** in the host panel. The listener view opens in the translation language unless you previously selected a language in this pair.
+3. For Spanish, choose **Ambos idiomas** to see both languages. Adjust the text size with the plus and minus buttons.
 4. Pause, resume, and end the session in the host tab.
-5. Select **View talk** to try the editor. Open **My talks** to see the dashboard.
+5. Select **View transcript** to try the editor. Open **My meetings** to see the dashboard.
 
-Demo mode uses sample captions and preset titles and summaries. The host tab keeps rehearsals and edits in session storage. Closing the tab clears them. Demo mode skips Clerk, rejects microphone uploads, and makes no Groq or xAI calls. Anyone who knows a demo code can control that demo. Use it only for rehearsals.
+Demo mode uses sample captions and a simulated waveform. It uses the meeting name and first caption for the saved preview. The host tab keeps rehearsals and edits in session storage. Closing the tab clears them. Demo mode skips Clerk, rejects microphone uploads, and makes no Groq or xAI calls. Anyone who knows a demo code can control that demo. Use it only for rehearsals.
 
 To scan a QR code on a phone, connect both devices to the same trusted Wi-Fi network. Replace the example address with your computer's LAN address. Stop the first demo and run the following command.
 
@@ -39,18 +41,19 @@ Open that same address on the host. The QR code uses the address in the host's b
 | [apps/api/.env.local](apps/api/.env.example) | `CLERK_SECRET_KEY`, `GROQ_API_KEY`                      |
 
 4. Run `bun run dev` and open [localhost:3000](http://localhost:3000).
-5. Choose **Start a session** and sign in or create an account. Enter the meeting name and choose the speaker's language.
+5. Choose **Start a session** and sign in or create an account. Choose the spoken language and the language to translate into. You can leave the meeting name blank to use the current date and time.
 6. Get the speaker's permission. Select **Go live** and allow microphone access. Place the microphone near the speaker or use the sound system as the default input.
-7. Share the link with the intended audience. Keep the host tab open and the device awake. After a reload in the same tab, choose **Start a session**, then **Return to** and **Resume**.
-8. Select **End session** to close the live link. Choose **View talk** to read the saved transcript.
+7. Watch the waveform for microphone input. **Speech detected** means the audio crossed the recording threshold. **Transcribing** means the service is processing a clip.
+8. Share the link with the intended audience. The listener count shows connected listener tabs, including the host’s own listener preview if open. The host panel itself is excluded. Keep the host tab open and the device awake. After a reload in the same tab, choose **Start a session**, then **Return to** and **Resume**.
+9. Select **End session** to close the live link. Choose **View transcript** to read the saved transcript.
 
-## Review a talk
+## Review a transcript
 
-Open **Dashboard** to find talks you hosted or saved. Filter by **Hosted** or **Saved**, or search meeting names, post titles and summaries in either language.
+Open **Dashboard** to find meetings you hosted or saved. Filter by **Hosted** or **Saved**, or search meeting names, post titles and summaries in either language.
 
-After a session ends, the host can select **Edit talk**. Use the English and Spanish tabs to correct each version. Leave a blank line between paragraphs. **Save changes** updates both versions for everyone who has access. A second editor must reload if someone saved a newer version.
+After a session ends, the host can select **Edit transcript**. Use the two language tabs to correct each version. Leave a blank line between paragraphs. **Save changes** updates both versions for everyone who has access. A second editor must reload if someone saved a newer version.
 
-Listeners who sign in and select **Save talk** during a session keep read access. Only the host can create or revoke a read-only link after the session ends. Revoking a link leaves saved readers' access intact. **Delete talk** removes the post, original captions, and reader access, and disables the link.
+Listeners who sign in and select **Save transcript** during a session keep read access. Only the host can create or revoke a read-only link after the session ends. Revoking a link leaves saved readers' access intact. **Delete transcript** removes the post, original captions, and reader access, and disables the link.
 
 ## Enable automatic formatting
 
@@ -60,15 +63,15 @@ When a new session ends or expires, the API sends the numbered source captions t
 
 Without a key, or if formatting fails, the host can still read and edit the transcript. After a failed request, the host can choose **Retry formatting** once per minute until a post is saved. The API processes one talk at a time and resumes interrupted work on restart. A restart during a request can incur a second charge.
 
-## Run for a congregation
+## Run for a group
 
 Use an HTTPS web origin that phones can reach. The microphone needs a secure browser context or localhost. Run one persistent Bun API process behind HTTPS with WebSocket upgrades enabled. The API orders captions and tracks listeners in that process.
 
 - Set `WEB_ORIGIN` on the API to the web origin, such as `https://captions.example.org`.
 - Set `NEXT_PUBLIC_API_URL` on the web app to the API origin, such as `https://api.example.org`, before building. Use an origin without a path. Configure the web origin in Clerk.
-- Set `TURSO_DATABASE_URL` to a `libsql://` database and set `TURSO_AUTH_TOKEN` on the API. Without a URL, the API creates `apps/api/local.db`. It creates tables on startup.
+- Set `TURSO_DATABASE_URL` to a `libsql://` database and set `TURSO_AUTH_TOKEN` on the API. Without a URL, the API creates `apps/api/local.db`. It creates tables on startup. The first startup with multilingual support migrates existing English/Spanish captions to original and translated text in one transaction. Back up the database before upgrading. Older API versions expect the previous column names.
 - Leave demo mode off. Run `bun run build` and `bun run start`. The default ports are 3000 for Next.js and 3001 for Bun.
-- Rehearse with a bilingual listener in the room. Check names, scripture references, and the delay before using captions in a meeting.
+- Rehearse with a bilingual listener in the room. Check names, specialized terms, and the delay before using captions in a meeting.
 
 ## Deploy on Railway
 

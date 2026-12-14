@@ -1,22 +1,22 @@
-import { post, type Language, type Post } from "@angel/protocol";
+import { languages, post, type Language, type LanguagePair, type Post } from "@angel/protocol";
 import { useEffect, useState } from "react";
 import { ApiError } from "@/lib/api";
-import { languages } from "./common";
 
 type EditorProps = {
   initial: Post;
-  language: Language;
+  reading: Language;
+  es: boolean;
+  pair: LanguagePair;
   onCancel: () => void;
   save: (draft: Post) => Promise<void>;
 };
 
-export function PostEditor({ initial, language, onCancel, save }: EditorProps) {
+export function PostEditor({ initial, reading, es, pair, onCancel, save }: EditorProps) {
   const [draft, setDraft] = useState(initial);
-  const [active, setActive] = useState(language);
+  const [active, setActive] = useState(reading);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const es = language === "es";
-  const fields = draft[active];
+  const fields = draft[active]!;
   const dirty = draft !== initial;
   useEffect(() => {
     if (!dirty) return;
@@ -27,7 +27,7 @@ export function PostEditor({ initial, language, onCancel, save }: EditorProps) {
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
 
-  function update(field: keyof Post[Language], value: string) {
+  function update(field: keyof typeof fields, value: string) {
     setDraft({ ...draft, [active]: { ...fields, [field]: value } });
   }
 
@@ -35,7 +35,7 @@ export function PostEditor({ initial, language, onCancel, save }: EditorProps) {
     const result = post.safeParse(draft);
     if (!result.success) {
       const lang = result.error.issues[0].path[0];
-      if (lang === "en" || lang === "es") setActive(lang);
+      if (lang === pair.source || lang === pair.target) setActive(lang);
       setError(
         es
           ? "Revisa el título y la transcripción. Ambos son obligatorios."
@@ -51,8 +51,8 @@ export function PostEditor({ initial, language, onCancel, save }: EditorProps) {
       setError(
         err instanceof ApiError && err.status === 409
           ? es
-            ? "El discurso cambió. Copia tus cambios antes de volver a cargar la página."
-            : "This talk has changed. Copy your edits before reloading the page."
+            ? "La transcripción cambió. Copia tus cambios antes de volver a cargar la página."
+            : "This transcript has changed. Copy your edits before reloading the page."
           : es
             ? "No se pudo guardar. Vuelve a intentarlo."
             : "Couldn’t save your edits. Try again.",
@@ -69,14 +69,14 @@ export function PostEditor({ initial, language, onCancel, save }: EditorProps) {
         void submit();
       }}
     >
-      <h1>{es ? "Editar discurso" : "Edit talk"}</h1>
+      <h1>{es ? "Editar transcripción" : "Edit transcript"}</h1>
       <p>
         {es
           ? "Edita cada idioma por separado. Los lectores verán los cambios cuando guardes."
           : "Edit each language separately. Readers will see your changes when you save."}
       </p>
       <div className="filters" role="group" aria-label={es ? "Idioma del texto" : "Editing language"}>
-        {(["en", "es"] as const).map((lang) => (
+        {[pair.source, pair.target].map((lang) => (
           <button
             type="button"
             key={lang}
@@ -93,6 +93,7 @@ export function PostEditor({ initial, language, onCancel, save }: EditorProps) {
           {es ? "Título" : "Title"}
           <input
             lang={active}
+            dir="auto"
             value={fields.title}
             onChange={(e) => update("title", e.target.value)}
             required
@@ -103,6 +104,7 @@ export function PostEditor({ initial, language, onCancel, save }: EditorProps) {
           {es ? "Resumen" : "Summary"}
           <textarea
             lang={active}
+            dir="auto"
             rows={3}
             value={fields.summary}
             onChange={(e) => update("summary", e.target.value)}
@@ -113,6 +115,7 @@ export function PostEditor({ initial, language, onCancel, save }: EditorProps) {
           {es ? "Transcripción" : "Transcript"}
           <textarea
             lang={active}
+            dir="auto"
             rows={13}
             aria-describedby="breaks"
             value={fields.body}

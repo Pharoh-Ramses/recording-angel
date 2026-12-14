@@ -37,10 +37,10 @@ test("a host shares captions with a phone by QR and a second guest by code", asy
 
   const phone = await browser.newPage({ viewport: { width: 390, height: 844 } });
   await phone.goto(link);
-  await expect(phone.getByText(/Bienvenidos, hermanos y hermanas/).first()).toBeVisible();
-  await expect(phone.getByText(/Welcome, brothers/)).toHaveCount(0);
+  await expect(phone.getByText(/Bienvenidos. Me alegra/).first()).toBeVisible();
+  await expect(phone.getByText(/Welcome, everyone/)).toHaveCount(0);
   await phone.getByRole("button", { name: "Ambos idiomas" }).click();
-  await expect(phone.getByText(/Welcome, brothers/).first()).toBeVisible();
+  await expect(phone.getByText(/Welcome, everyone/).first()).toBeVisible();
   await phone.getByRole("button", { name: "Ampliar texto" }).click();
   await expect(phone.getByRole("log")).toHaveCSS("font-size", "30px");
   await phone.locator("summary").click();
@@ -61,7 +61,7 @@ test("a host shares captions with a phone by QR and a second guest by code", asy
   await expect(guest.getByText(/Bienvenidos/).first()).toBeVisible();
   await host.getByRole("button", { name: "Resume" }).click();
   await expect(guest.getByRole("status")).toContainText("En vivo");
-  await expect(guest.getByText(/Gracias por la bondad/).first()).toBeVisible();
+  await expect(guest.getByText(/Gracias por enviarnos/).first()).toBeVisible();
   await host.getByRole("button", { name: "End session" }).click();
   await host.getByRole("dialog").getByRole("button", { name: "End session" }).click();
   await expect(guest.getByRole("status")).toContainText("Finalizada");
@@ -75,8 +75,8 @@ test("a host shares captions with a phone by QR and a second guest by code", asy
 
 test("an invalid link lets a listener go home without an account", async ({ page }) => {
   await page.goto("/s/00000000");
-  await expect(page.getByText("Sesión no disponible")).toBeVisible();
-  await page.getByText("Volver al inicio").click();
+  await expect(page.getByText("Session unavailable")).toBeVisible();
+  await page.getByText("Back home").click();
   await expect(page.getByRole("button", { name: "Join a session" })).toBeVisible();
 });
 
@@ -108,4 +108,99 @@ test("the phone view survives a dropped connection without duplicating a caption
   await page.getByRole("dialog").getByText("End session", { exact: true }).click();
   await expect(guest.getByRole("status")).toContainText("Finalizada");
   await guest.close();
+});
+
+test("a blank meeting can be translated, shared and edited without English or Spanish", async ({
+  page,
+  browser,
+}) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Start a session" }).click();
+  await expect(page.getByLabel("Meeting name")).toHaveValue("");
+  const source = page.getByLabel("Spoken language");
+  const target = page.getByLabel("Translate to");
+  await expect(source.locator("option")).toHaveCount(12);
+  await source.selectOption("es");
+  await expect(target).toHaveValue("en");
+  await source.selectOption("pt");
+  await target.selectOption("fr");
+  await page.getByRole("button", { name: "Swap languages" }).click();
+  await expect(source).toHaveValue("fr");
+  await expect(target).toHaveValue("pt");
+  await page.getByRole("button", { name: "Start demo" }).click();
+  await expect(page.getByRole("heading")).toHaveText(/^Meeting · /);
+  await expect(page.getByText("0 listeners")).toBeVisible();
+  await expect(page.getByText("Sample captions")).toBeInViewport();
+  await expect(page.getByRole("log")).toContainText("Bienvenue");
+  await expect(page.getByRole("log")).toContainText("Boas-vindas");
+  const guest = await browser.newPage({ viewport: { width: 320, height: 640 } });
+  const url = await page.getByRole("link", { name: "Open listener view" }).getAttribute("href");
+  await page.getByRole("button", { name: "Scan to join" }).click();
+  await guest.goto(url!);
+  await expect(page.getByRole("dialog")).toContainText("1 listener");
+  await expect(guest.getByText("1 ouvinte")).toBeVisible();
+  await expect(guest.getByRole("log")).toContainText("Boas-vindas");
+  await expect(guest.getByRole("log")).not.toContainText("Bienvenue");
+  await guest.getByRole("button", { name: "Ambos os idiomas" }).click();
+  await expect(guest.getByRole("log")).toContainText("Bienvenue");
+  await guest.locator("summary").click();
+  await guest.getByRole("button", { name: "Français" }).click();
+  await expect(guest.getByRole("button", { name: "Les deux langues" })).toBeVisible();
+  expect(await guest.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await guest.close();
+  await expect(page.getByRole("dialog")).toContainText("0 listeners");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Pause" }).click();
+  await expect(page.locator(".waveform")).toHaveCount(0);
+  await page.getByRole("button", { name: "Resume" }).click();
+  await expect(page.locator(".waveform")).toBeVisible();
+  await page.getByRole("button", { name: "End session" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "End session" }).click();
+  await page.getByRole("link", { name: "View transcript" }).click();
+  await page.getByLabel("Transcript language").selectOption("pt");
+  await expect(page.locator(".article-body")).toContainText("Boas-vindas");
+  await page.getByRole("button", { name: "Edit transcript" }).click();
+  await expect(page.getByRole("button", { name: "Português" })).toHaveAttribute("aria-pressed", "true");
+  await page.getByLabel("Title", { exact: true }).fill("Biblioteca");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByRole("status")).toHaveText("Changes saved");
+  await expect(page.getByLabel("Transcript language")).toHaveValue("pt");
+  await expect(page.getByRole("heading", { name: "Biblioteca" })).toBeVisible();
+  await page.getByRole("link", { name: "My meetings" }).click();
+  await page.getByRole("searchbox").fill("biblioteca");
+  await expect(page.getByRole("listitem")).toContainText("Français");
+});
+
+test("Arabic and English captions keep their own direction while processing and paused", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  const session = {
+    code: "TEXT2345",
+    status: "live",
+    source: "en",
+    target: "ar",
+    demo: true,
+    title: "Design review",
+    startedAt: Date.now(),
+  };
+  let send!: (value: unknown) => void;
+  await page.routeWebSocket("**/TEXT2345/ws", (ws) => {
+    send = (event) => ws.send(JSON.stringify(event));
+    send({
+      type: "snapshot",
+      session,
+      captions: [{ id: 1, en: "Welcome.", ar: "مرحبًا." }],
+      listeners: 3,
+      transcribing: true,
+    });
+  });
+  await page.goto("/s/TEXT2345");
+  await expect(page.getByRole("status")).toContainText("تحويل الكلام");
+  await page.getByRole("button", { name: "اللغتان" }).click();
+  await expect(page.getByText("مرحبًا.")).toHaveCSS("direction", "rtl");
+  await expect(page.getByText("Welcome.")).toHaveCSS("direction", "ltr");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  send({ type: "status", status: "paused" });
+  await expect(page.getByRole("status")).toContainText("متوقف مؤقتًا");
+  await expect(page.getByRole("status")).not.toContainText("تحويل الكلام");
 });

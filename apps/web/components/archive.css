@@ -51,13 +51,8 @@
   min-height: 0;
   border-radius: 20px;
   padding: clamp(30px, 4vw, 46px);
-  background-size:
-    0 0,
-    max(74%, 340px) auto;
-  background-position:
-    center,
-    right 47%;
-  background-color: #fcf0dd;
+  background: #fcf0dd var(--meeting-art) right 40% / max(74%, 300px) auto no-repeat;
+  overflow: hidden;
   position: relative;
   isolation: isolate;
 }
@@ -238,12 +233,22 @@
   border-top: 1px solid var(--line);
   margin: 38px auto 32px;
 }
-.article .reader-controls > span {
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+.reading-language {
+  margin: 0;
+  width: auto;
+  max-width: 48%;
+  padding: 10px 4px;
+  border: none;
+  background: transparent;
+  font-size: 15px;
+  font-weight: 630;
   color: var(--blue);
+  cursor: pointer;
+}
+.talk-meta .talk-pair {
+  margin-top: 8px;
+  font-size: 13px;
+  flex-wrap: wrap;
 }
 .article-body {
   font: 410 clamp(21px, 2.5vw, 24px)/1.58 var(--serif);
@@ -310,7 +315,7 @@
     padding: 28px 20px;
   }
   .dashboard-cover::before {
-    background: linear-gradient(90deg, #fcf0dd 26%, #fcf0dddd 35%, transparent 82%);
+    background: linear-gradient(95deg, #fcf0dd 30%, #fcf0ddf5 54%, transparent 80%);
   }
   .dashboard-tools {
     flex-direction: column-reverse;
@@ -345,7 +350,8 @@
     grid-column: span 2;
     display: flex;
     align-items: center;
-    gap: 16px;
+    gap: 8px 16px;
+    flex-wrap: wrap;
   }
   .talk-meta time {
     margin: 0;
@@ -362,9 +368,8 @@
     gap: 6px;
     margin: 28px auto 24px;
   }
-  .article .reader-controls > span {
-    font-size: 11px;
-    letter-spacing: 0.06em;
+  .talk-meta .talk-pair {
+    margin-top: 0;
   }
   .article .toggle {
     font-size: 14px;
@@ -375,6 +380,9 @@
   }
 }
 @media (max-width: 380px) {
+  .archive .dashboard-cover h1 {
+    font-size: 34px;
+  }
   .filters button span {
     display: none;
   }

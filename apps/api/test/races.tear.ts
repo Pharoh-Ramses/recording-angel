@@ -69,6 +69,7 @@ async function open() {
       code: CODE,
       title: "Private Stake Conference",
       source: "en",
+      target: "es",
       status: "live",
       demo: false,
       startedAt: 0,

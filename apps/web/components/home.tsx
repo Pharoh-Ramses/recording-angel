@@ -1,13 +1,20 @@
 "use client";
 
 import { SignInButton, UserButton, useAuth, useClerk } from "@clerk/nextjs";
-import { ArrowRight, BookOpen, CircleHelp, Mic, QrCode, Radio, Users } from "lucide-react";
+import { ArrowRight, ArrowRightLeft, BookOpen, CircleHelp, Mic, QrCode, Radio, Users } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { sessionCode, type Session, type Language } from "@angel/protocol";
+import {
+  sessionCode,
+  languageCodes,
+  languages,
+  language as languageCode,
+  type Session,
+  type LanguagePair,
+} from "@angel/protocol";
 import { ApiError, hostApi, type GetToken } from "@/lib/api";
 import { openMicrophone, type Microphone } from "@/lib/microphone";
-import { Brand, languages, LanguageMenu, Modal, useLanguage } from "./common";
+import { Brand, LanguageMenu, Modal, useLanguage } from "./common";
 import { Studio } from "./studio";
 
 type Access =
@@ -34,7 +41,7 @@ export function Home(access: Access) {
   const [session, setSession] = useState<Session>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const meter = useRef<HTMLMeterElement>(null);
+  const level = useRef(0);
   const signedIn = access.mode === "clerk" && !!access.userId;
   const [resumeCode, setResumeCode] = useState("");
   const mic = useRef<Microphone | null>(null);
@@ -64,7 +71,7 @@ export function Home(access: Access) {
   }
 
   function setLevel(value: number) {
-    if (meter.current) meter.current.value = value;
+    level.current = Math.max(value, level.current);
   }
 
   function interrupt(message: string) {
@@ -72,12 +79,17 @@ export function Home(access: Access) {
     mic.current = null;
   }
 
-  async function start(title: string, source: Language, resume = false) {
+  async function start(meeting?: LanguagePair & { title: string }) {
     setBusy(true);
     setError("");
     try {
-      if (!resume && !demo) mic.current = await openMicrophone(api, setLevel, interrupt);
-      const started = resume ? await api.command(resumeCode, "pause") : await api.create(title, source);
+      if (meeting && !demo) {
+        level.current = 0;
+        mic.current = await openMicrophone(api, setLevel, interrupt);
+      }
+      const started = meeting
+        ? await api.create(meeting.title, meeting.source, meeting.target)
+        : await api.command(resumeCode, "pause");
       sessionStorage.setItem(key, started.code);
       setSession(started);
       setDialog(null);
@@ -85,7 +97,7 @@ export function Home(access: Access) {
     } catch (err) {
       await mic.current?.stop();
       mic.current = null;
-      if (resume && err instanceof ApiError && [404, 409].includes(err.status)) {
+      if (!meeting && err instanceof ApiError && [404, 409].includes(err.status)) {
         sessionStorage.removeItem(key);
         setResumeCode("");
       }
@@ -98,7 +110,7 @@ export function Home(access: Access) {
   if (session)
     return (
       <Studio
-        {...{ session, api, mic, meter, setLevel, error, setError, interrupt, es }}
+        {...{ session, api, mic, level, setLevel, error, setError, interrupt, es }}
         onFinish={() => {
           sessionStorage.removeItem(key);
           setResumeCode("");
@@ -125,10 +137,10 @@ export function Home(access: Access) {
             <a
               className="secondary compact library-link"
               href="/library"
-              aria-label={es ? "Mis discursos" : "Dashboard"}
+              aria-label={es ? "Mis reuniones" : "Dashboard"}
             >
               <BookOpen />
-              <span>{es ? "Mis discursos" : "Dashboard"}</span>
+              <span>{es ? "Mis reuniones" : "Dashboard"}</span>
             </a>
           )}
           {access.mode === "clerk" &&
@@ -153,8 +165,8 @@ export function Home(access: Access) {
         </h1>
         <p>
           {es
-            ? "Subtítulos y traducciones en vivo para las reuniones de la Iglesia, en tu teléfono."
-            : "Live captions and translations for church meetings, right on your phone."}
+            ? "Comparte un enlace para que todos puedan leer los subtítulos en vivo en su idioma."
+            : "Share one link for live meeting captions in two languages. Anyone can join from their phone."}
         </p>
         <div className="actions">
           <button
@@ -182,8 +194,8 @@ export function Home(access: Access) {
               <strong>{es ? "Para el anfitrión" : "For hosts"}</strong>
               <p>
                 {es
-                  ? "Accede a tu cuenta, elige el idioma del orador y permite el acceso al micrófono."
-                  : "Sign in, choose the speaker’s language and allow microphone access."}
+                  ? "Accede a tu cuenta, elige los dos idiomas y permite el acceso al micrófono."
+                  : "Sign in, choose the spoken and translated languages, then allow microphone access."}
               </p>
             </div>
             <QrCode />
@@ -200,8 +212,8 @@ export function Home(access: Access) {
               <strong>{es ? "Lee a tu ritmo" : "Follow along"}</strong>
               <p>
                 {es
-                  ? "Lee en español, inglés o ambos. Para volver a leer el discurso, inicia sesión y guárdalo durante la reunión."
-                  : "Read in English, Spanish or both. To revisit a talk, sign in and save it during the meeting."}
+                  ? "Lee el original, la traducción o ambos. Inicia sesión para guardar la transcripción durante la reunión."
+                  : "Read the original, the translation or both. Sign in during the meeting to save a transcript."}
               </p>
             </div>
           </div>
@@ -217,42 +229,15 @@ export function Home(access: Access) {
               {es ? "Falta configurar el acceso para anfitriones." : "Host sign-in has not been set up yet."}
             </p>
           ) : (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const fields = new FormData(e.currentTarget);
-                void start(String(fields.get("title")).trim(), fields.get("source") === "es" ? "es" : "en");
-              }}
-            >
-              <label>
-                {es ? "Nombre de la reunión" : "Meeting name"}
-                <input
-                  name="title"
-                  required
-                  pattern=".*\S.*"
-                  maxLength={80}
-                  defaultValue={es ? "Conferencia de estaca" : "Stake Conference"}
-                />
-              </label>
-              <label>
-                {es ? "Idioma del orador" : "Speaker’s language"}
-                <select name="source">
-                  <option value="en">
-                    {languages.en} → {languages.es}
-                  </option>
-                  <option value="es">
-                    {languages.es} → {languages.en}
-                  </option>
-                </select>
-              </label>
+            <SessionForm es={es} start={start} busy={busy}>
               <p className="hint">
                 {demo
                   ? es
                     ? "Esta demostración usa subtítulos de ejemplo. El micrófono permanecerá apagado."
                     : "This demo uses sample captions. Your microphone stays off."
                   : es
-                    ? "Pide permiso al orador. Groq procesa el audio. Al terminar, podemos enviar la transcripción a Grok de xAI para crear el título, resumir el discurso y separar los párrafos. Guardamos el texto en ambos idiomas hasta que lo elimines. Quien tenga el código puede leer y guardar el discurso durante la sesión."
-                    : "Get the speaker’s permission. Groq processes audio. After the session, we may send the transcript to xAI’s Grok for a title, summary and paragraph breaks. We keep the bilingual text until you delete it. Anyone with the code can read and save the talk during the session."}
+                    ? "Pide permiso al orador. Groq procesa el audio. Al terminar, podemos enviar la transcripción a Grok de xAI para crear el título, resumir la reunión y separar los párrafos. Guardamos el texto en ambos idiomas hasta que lo elimines. Quien tenga el código puede leer y guardar la transcripción durante la sesión."
+                    : "Get the speaker’s permission. Groq processes audio. After the session, we may send the transcript to xAI’s Grok for a title, summary and paragraph breaks. We keep the bilingual text until you delete it. Anyone with the code can read and save the transcript during the session."}
               </p>
               {error && <p role="alert">{error}</p>}
               <button disabled={busy} className="primary full">
@@ -270,20 +255,99 @@ export function Home(access: Access) {
                       : "Go live"}
               </button>
               {resumeCode && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  className="return"
-                  onClick={() => start("", "en", true)}
-                >
+                <button type="button" disabled={busy} className="return" onClick={() => start()}>
                   {es ? "Volver a" : "Return to"} {resumeCode}
                 </button>
               )}
-            </form>
+            </SessionForm>
           )}
         </Modal>
       )}
     </div>
+  );
+}
+
+function SessionForm({
+  es,
+  start,
+  busy,
+  children,
+}: {
+  es: boolean;
+  start: (meeting: LanguagePair & { title: string }) => void;
+  busy: boolean;
+  children: React.ReactNode;
+}) {
+  const [{ source, target }, setPair] = useState<LanguagePair>(
+    es ? { source: "es", target: "en" } : { source: "en", target: "es" },
+  );
+  function swap() {
+    setPair({ source: target, target: source });
+  }
+  function selector(field: keyof LanguagePair, label: string) {
+    const value = field === "source" ? source : target;
+    return (
+      <label>
+        {label}
+        <select
+          name={field}
+          disabled={busy}
+          value={value}
+          onChange={(event) => {
+            const next = languageCode.parse(event.currentTarget.value);
+            if (next === value) return;
+            if (next === source || next === target) swap();
+            else setPair({ source, target, [field]: next });
+          }}
+        >
+          {languageCodes.map((code) => (
+            <option key={code} lang={code} value={code}>
+              {languages[code]}
+            </option>
+          ))}
+        </select>
+      </label>
+    );
+  }
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        const name = String(new FormData(event.currentTarget).get("title")).trim();
+        const stamp = new Intl.DateTimeFormat(es ? "es" : "en", {
+          month: "short",
+          day: "numeric",
+          hour: "numeric",
+          minute: "2-digit",
+        }).format(new Date());
+        start({ title: name || (es ? "Reunión" : "Meeting") + " · " + stamp, source, target });
+      }}
+    >
+      <label>
+        {es ? "Nombre de la reunión" : "Meeting name"}
+        <input
+          name="title"
+          maxLength={80}
+          autoComplete="off"
+          disabled={busy}
+          placeholder={es ? "Opcional" : "Optional"}
+        />
+      </label>
+      <div className="language-pair">
+        {selector("source", es ? "Idioma hablado" : "Spoken language")}
+        <button
+          className="icon"
+          type="button"
+          disabled={busy}
+          aria-label={es ? "Intercambiar idiomas" : "Swap languages"}
+          onClick={swap}
+        >
+          <ArrowRightLeft />
+        </button>
+        {selector("target", es ? "Traducir a" : "Translate to")}
+      </div>
+      {children}
+    </form>
   );
 }
 
