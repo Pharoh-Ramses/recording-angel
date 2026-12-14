@@ -1,4 +1,7 @@
 export const wavRate = 16000;
+const voiceThreshold = 0.008;
+const displayLevel = (rms: number) => Math.min(1, Math.sqrt(rms * 5));
+export const voiceLevel = displayLevel(voiceThreshold);
 
 export function wav(samples: Float32Array): Blob {
   const bytes = samples.length * 2;
@@ -53,7 +56,7 @@ export function createSegmenter(rate: number, emit: (samples: Float32Array<Array
       buffer.set(chunk, length);
       length += chunk.length;
       offset += chunk.length;
-      if (rms >= 0.008) lastVoice = length;
+      if (rms >= voiceThreshold) lastVoice = length;
       if (!lastVoice) keepTail();
       else if (
         length === buffer.length ||
@@ -62,7 +65,7 @@ export function createSegmenter(rate: number, emit: (samples: Float32Array<Array
         flush();
       }
     }
-    return Math.min(1, Math.sqrt(rms * 5));
+    return displayLevel(rms);
   }
 
   return { push, flush };

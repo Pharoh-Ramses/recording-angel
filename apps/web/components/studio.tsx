@@ -1,12 +1,13 @@
-import { ArrowRight, Check, Copy, Expand, ExternalLink, Mic, Pause, Play, Square, Users } from "lucide-react";
+import { ArrowRight, Check, Copy, Expand, ExternalLink, Pause, Play, Square } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { useEffect, useState, type RefObject } from "react";
-import type { Session } from "@angel/protocol";
+import { languages, type Session } from "@angel/protocol";
 import type { HostApi } from "@/lib/api";
 import { saveRehearsal } from "@/lib/demo-library";
 import { openMicrophone, type Microphone } from "@/lib/microphone";
 import { useRoom } from "@/lib/use-room";
-import { Brand, languages, Modal } from "./common";
+import { AudioActivity, ListenerCount } from "./activity";
+import { Brand, Modal } from "./common";
 import { Captions, Status } from "./transcript";
 
 type StudioProps = {
@@ -14,7 +15,7 @@ type StudioProps = {
   api: HostApi;
   es: boolean;
   mic: RefObject<Microphone | null>;
-  meter: RefObject<HTMLMeterElement | null>;
+  level: RefObject<number>;
   setLevel: (value: number) => void;
   error: string;
   setError: (value: string) => void;
@@ -27,14 +28,15 @@ export function Studio({
   api,
   es,
   mic,
-  meter,
+  level,
   setLevel,
   error,
   setError,
   interrupt,
   onFinish,
 }: StudioProps) {
-  const { code, demo, source, title } = session;
+  const { code, demo, source, target, title } = session;
+  const locale = es ? "es" : "en";
   const { room, connection } = useRoom(code, true);
   const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState<"share" | "end" | null>(null);
@@ -44,7 +46,7 @@ export function Studio({
   const sessionStatus = room?.session.status ?? session.status;
   const finished = ended || connection === "missing" || sessionStatus === "ended";
   const paused = sessionStatus === "paused" || (!demo && !mic.current);
-  const target = source === "en" ? "es" : "en";
+
   const url = new URL("/s/" + code, window.location.origin);
   const link = url.href;
 
@@ -72,7 +74,10 @@ export function Studio({
     setError("");
     try {
       if (operation === "resume") {
-        if (!demo) mic.current = await openMicrophone(api, setLevel, interrupt);
+        if (!demo) {
+          level.current = 0;
+          mic.current = await openMicrophone(api, setLevel, interrupt);
+        }
         await api.command(code, operation);
         mic.current?.connect(code);
       } else {
@@ -107,6 +112,13 @@ export function Studio({
     }
   }
 
+  const transcribing = connection === "online" && room?.transcribing;
+  const activity = !paused && (connection === "online" || !demo) && (
+    <AudioActivity level={level} es={es} demo={demo} transcribing={transcribing} />
+  );
+  const listeners = connection === "online" && room && (
+    <ListenerCount count={room.listeners} language={locale} />
+  );
   const shareTitle = es ? "Escanea para unirte" : "Scan to join";
   const shareCode = (
     <div className="share-code">
@@ -122,12 +134,7 @@ export function Studio({
     <div className="workspace">
       <header className="site-header">
         <Brand />
-        {!finished && (
-          <span className="count">
-            <Users size={18} />
-            {room?.listeners ?? 0} {es ? "en línea" : room?.listeners === 1 ? "listener" : "listeners"}
-          </span>
-        )}
+        {!finished && listeners}
       </header>
       {finished ? (
         <main className="center panel">
@@ -143,12 +150,12 @@ export function Studio({
                   ? "Ya no se comparten subtítulos."
                   : "Captions are no longer being shared."
                 : es
-                  ? "La transcripción se guardó en Mis discursos."
+                  ? "La transcripción se guardó en Mis reuniones."
                   : "Your transcript is on your dashboard."}
           </p>
           {(!demo || savedDemo) && (
             <a className="primary compact library-link" href={`/library/${code}`}>
-              {es ? "Ver discurso" : "View talk"} <ArrowRight />
+              {es ? "Ver transcripción" : "View transcript"} <ArrowRight />
             </a>
           )}
           <button className="return" onClick={onFinish}>
@@ -159,16 +166,10 @@ export function Studio({
         <main className="studio">
           <div className="studio-head">
             <div>
-              <Status status={paused ? "paused" : sessionStatus} {...{ connection, es, demo }} />
-              <h1>{title}</h1>
+              <Status status={paused ? "paused" : sessionStatus} {...{ connection, locale, demo }} />
+              <h1 dir="auto">{title}</h1>
             </div>
             <div className="controls">
-              {!demo && !paused && (
-                <span className="meter">
-                  <Mic size={20} />
-                  <meter aria-label={es ? "Volumen" : "Input level"} ref={meter} />
-                </span>
-              )}
               <button
                 className="secondary compact"
                 disabled={busy}
@@ -210,11 +211,22 @@ export function Studio({
             <section className="panel preview">
               <div className="panel-title">
                 <span>
-                  {languages[source]} <ArrowRight size={16} /> {languages[target]}
+                  <bdi lang={source}>{languages[source]}</bdi> <ArrowRight size={16} />{" "}
+                  <bdi lang={target}>{languages[target]}</bdi>
                 </span>
-                {demo && <small>{es ? "Texto de ejemplo" : "Sample captions"}</small>}
+                {dialog !== "share" && activity}
               </div>
-              <Captions captions={room?.captions || []} language={target} both size={24} es={es} />
+              <Captions
+                captions={room?.captions || []}
+                language={target}
+                other={source}
+                both
+                size={24}
+                locale={locale}
+                paused={paused}
+                transcribing={transcribing}
+                host
+              />
             </section>
           </div>
         </main>
@@ -222,6 +234,10 @@ export function Studio({
       {!finished && dialog === "share" && (
         <Modal title={shareTitle} wide close={() => setDialog(null)} es={es}>
           {shareCode}
+          <div className="share-feedback">
+            {listeners}
+            {activity}
+          </div>
         </Modal>
       )}
       {!finished && dialog === "end" && (
@@ -240,8 +256,8 @@ export function Studio({
           {!demo && (
             <p className="hint">
               {es
-                ? "Tú y quienes guardaron el discurso podrán leer la transcripción hasta que la elimines."
-                : "You and readers who saved this talk can revisit the transcript until you delete it."}
+                ? "Tú y quienes guardaron la transcripción podrán leerla hasta que la elimines."
+                : "You and anyone who saved the transcript can read it until you delete it."}
             </p>
           )}
           <button disabled={busy} className="danger full" onClick={() => command("end")}>

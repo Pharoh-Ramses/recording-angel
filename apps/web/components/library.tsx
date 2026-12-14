@@ -8,7 +8,7 @@ import { ApiError, libraryApi, readShared, type LibraryClient } from "@/lib/api"
 import { demoLibrary } from "@/lib/demo-library";
 import { Brand, LanguageMenu, useLanguage } from "./common";
 import { Dashboard } from "./dashboard";
-import { Article, TalkView } from "./talk";
+import { SharedArticle, TalkView } from "./talk";
 import "./archive.css";
 
 type LibraryData = Talk[] | Transcript;
@@ -27,8 +27,8 @@ function Notice({ error, es }: { error?: Failure; es: boolean }) {
           : "Loading…"
         : error === "unavailable"
           ? es
-            ? "Este discurso ya no está disponible para ti."
-            : "This talk is unavailable to you."
+            ? "Esta transcripción ya no está disponible para ti."
+            : "This transcript is unavailable to you."
           : es
             ? "No se pudo cargar. Revisa tu conexión."
             : "Couldn’t load this page. Check your connection."}
@@ -81,11 +81,11 @@ function Archive({ code, api, loaded }: { code?: string; api?: LibraryClient; lo
           <MyTalks code={code} language={language} api={api} />
         ) : (
           <div className="archive-notice panel">
-            <h1>{es ? "Mis discursos" : "My talks"}</h1>
+            <h1>{es ? "Mis reuniones" : "My meetings"}</h1>
             <p>
               {es
-                ? "Inicia sesión para leer los discursos que organizaste o guardaste."
-                : "Sign in to read talks you hosted or saved."}
+                ? "Inicia sesión para leer las transcripciones de tus reuniones."
+                : "Sign in to read transcripts from meetings you hosted or saved."}
             </p>
             <SignInButton mode="modal" forceRedirectUrl={code ? `/library/${code}` : "/library"}>
               <button className="primary compact">{es ? "Iniciar sesión" : "Sign in"}</button>
@@ -131,7 +131,7 @@ function MyTalks({ code, language, api }: { code?: string; language: Language; a
       {code && (
         <a className="library-back" href="/library">
           <ArrowLeft size={17} />
-          {es ? "Mis discursos" : "My talks"}
+          {es ? "Mis reuniones" : "My meetings"}
         </a>
       )}
       {!data || error ? (
@@ -184,7 +184,7 @@ export function SharedTalk() {
         <LanguageMenu language={language} onChange={setLanguage} />
       </header>
       <main>
-        {!data ? <Notice es={es} error={error} /> : <Article language={language} transcript={data} />}
+        {!data ? <Notice es={es} error={error} /> : <SharedArticle language={language} transcript={data} />}
       </main>
     </div>
   );

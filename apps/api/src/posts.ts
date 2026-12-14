@@ -1,7 +1,7 @@
-import type { Caption, Language, Post } from "@angel/protocol";
+import type { Caption, LanguagePair, Post } from "@angel/protocol";
 import type { Store } from "./store";
 
-export type PostFormatter = (source: Language, captions: Caption[], signal: AbortSignal) => Promise<Post>;
+export type PostFormatter = (pair: LanguagePair, captions: Caption[], signal: AbortSignal) => Promise<Post>;
 
 export function startPosts(store: Store, format: PostFormatter) {
   let stopped = false;
@@ -28,7 +28,7 @@ export function startPosts(store: Store, format: PostFormatter) {
           const cancelled = new Promise<never>((_, reject) => {
             signal.addEventListener("abort", () => reject(signal.reason), { once: true });
           });
-          result = await Promise.race([format(job.source, job.captions, signal), cancelled]);
+          result = await Promise.race([format(job.pair, job.captions, signal), cancelled]);
         } catch {
           if (!signal.aborted) console.error("Post formatting failed for talk", job.code);
         } finally {

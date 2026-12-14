@@ -14,11 +14,11 @@ async function open() {
   const db = createClient({url:"file::memory:"});
   const store = await openStore(db, 0);
   await store.create({
-    session:{code,title:"Meeting",source:"en",status:"live",demo:false,startedAt:0},
+    session:{code,title:"Meeting",source:"en",target:"es",status:"live",demo:false,startedAt:0},
     ownerId:"host",expiresAt:60000,captions:[]
   });
   await db.execute({sql:`WITH RECURSIVE ids(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM ids WHERE i < ?)
-    INSERT INTO captions(code,id,en,es) SELECT ?,i,'Welcome','Bienvenidos' FROM ids`,args:[initial,code]});
+    INSERT INTO captions(code,id,original,translation) SELECT ?,i,'Welcome','Bienvenidos' FROM ids`,args:[initial,code]});
   const rooms=await createRooms({
     demo:false,store,verifyOwner:async()=>null,
     provider:async()=>({en:"Hello",es:"Hola"})

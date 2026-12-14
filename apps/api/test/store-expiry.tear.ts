@@ -31,6 +31,7 @@ async function open() {
       code: CODE,
       title: "Ward Conference",
       source: "en",
+      target: "es",
       status: "live",
       demo: false,
       startedAt: 0,

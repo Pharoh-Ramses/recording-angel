@@ -119,6 +119,7 @@ export async function startApi(options: { port: number; webOrigin: string; mode:
               );
               if (!updated) throw new HttpError(404, "Talk not found.");
               if (updated === "active") throw new HttpError(409, "End the talk before editing its post.");
+              if (updated === "languages") throw new HttpError(400, "Use the meeting’s two languages.");
               if (updated === "stale")
                 throw new HttpError(409, "The post changed. Reload it before editing.");
               rooms.cancelPost(talkCode);
@@ -180,15 +181,16 @@ export async function startApi(options: { port: number; webOrigin: string; mode:
 
           if (isCreate) {
             const input = createSession.safeParse(await readJson(request, 4096));
-            if (!input.success) throw new HttpError(400, "Expected a title and source language (en or es).");
-            const { title, source, saveTranscript, formatPost } = input.data;
+            if (!input.success)
+              throw new HttpError(400, "Expected a title and two different supported languages.");
+            const { title, source, target, saveTranscript, formatPost } = input.data;
             if (!mode.demo && !saveTranscript) {
               throw new HttpError(
                 409,
                 "Refresh the page to review how transcripts are saved before going live.",
               );
             }
-            return Response.json(await rooms.create({ title, source }, ownerId, formatPost), {
+            return Response.json(await rooms.create({ title, source, target }, ownerId, formatPost), {
               status: 201,
               headers,
             });

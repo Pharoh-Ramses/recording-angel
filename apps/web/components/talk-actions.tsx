@@ -26,10 +26,10 @@ export function TalkActions({
   const shareLabel = es ? "Compartir" : "Share";
   const removeLabel = owner
     ? es
-      ? "Eliminar discurso"
-      : "Delete talk"
+      ? "Eliminar transcripción"
+      : "Delete transcript"
     : es
-      ? "Quitar de mis discursos"
+      ? "Quitar de mis reuniones"
       : "Remove from dashboard";
   const link = token ? new URL("/share#" + token, window.location.origin).href : "";
   function close() {
@@ -88,7 +88,7 @@ export function TalkActions({
         {!owner && removeLabel}
       </button>
       {dialog === "share" && (
-        <Modal es={es} title={es ? "Compartir discurso" : "Share talk"} close={close}>
+        <Modal es={es} title={es ? "Compartir transcripción" : "Share transcript"} close={close}>
           <p>
             {es
               ? "Cualquier persona con el enlace puede leer la transcripción sin una cuenta. Puedes desactivar el enlace cuando quieras."
@@ -112,8 +112,8 @@ export function TalkActions({
               </button>
               <p className="hint">
                 {es
-                  ? "Quienes guardaron el discurso durante la sesión conservarán el acceso."
-                  : "Readers who saved the talk during the session will keep access."}
+                  ? "Quienes guardaron la transcripción durante la sesión conservarán el acceso."
+                  : "Readers who saved the transcript during the session will keep access."}
               </p>
             </>
           ) : (
@@ -132,8 +132,8 @@ export function TalkActions({
                 ? "Se eliminará la transcripción de todas las cuentas y dejarán de funcionar los enlaces compartidos. No se puede deshacer."
                 : "This permanently deletes the transcript from everyone’s dashboard and disables its shared link. This cannot be undone."
               : es
-                ? "Solo se quitará de tus discursos. Una vez finalizada la sesión, no podrás guardarlo de nuevo."
-                : "This only removes the talk from your dashboard. After the session ends you won’t be able to save it again."}
+                ? "Solo se quitará de tus reuniones. Una vez finalizada la sesión, no podrás guardarla de nuevo."
+                : "This only removes the transcript from your dashboard. After the session ends you won’t be able to save it again."}
           </p>
           {error && <p role="alert">{error}</p>}
           <button disabled={busy} className="danger full" onClick={() => change("remove")}>

@@ -41,7 +41,11 @@ export function useRoom(code: string, host = false) {
             if (!current) return;
             switch (message.type) {
               case "status":
-                return { ...current, session: { ...current.session, status: message.status } };
+                return {
+                  ...current,
+                  transcribing: message.transcribing,
+                  session: { ...current.session, status: message.status },
+                };
               case "listeners":
                 return { ...current, listeners: message.listeners };
               case "caption":

@@ -70,7 +70,7 @@ const limitsHost = host<Awaited<ReturnType<typeof open>>, Action, Reply, Snapsho
       }
 
       if (action.op === "create") {
-        const created = await rooms.create({ title: "Meeting", source: "en" }, action.owner);
+        const created = await rooms.create({ title: "Meeting", source: "en", target: "es" }, action.owner);
         ownedCodes[action.owner].push(created.code);
         return { op: "create", status: 201 };
       }

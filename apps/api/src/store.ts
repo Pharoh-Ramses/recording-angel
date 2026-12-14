@@ -1,5 +1,7 @@
 import {
   caption as captionSchema,
+  languagePair,
+  type LanguagePair,
   post as postSchema,
   session as sessionSchema,
   talk as talkSchema,
@@ -30,13 +32,15 @@ const TALK_ACCESS = `FROM sessions s JOIN recordings r USING (code)
     SELECT code FROM sessions WHERE owner_id = ?
     UNION ALL SELECT code FROM recording_readers WHERE reader_id = ?
   )`;
-const TALK_SUMMARY = `SELECT s.code, s.title, s.source, s.started_at,
+const TALK_SUMMARY = `SELECT s.code, s.title, s.source, s.target, s.started_at,
   CASE WHEN s.expires_at <= ? THEN 'ended' ELSE s.status END AS status,
   CASE WHEN s.owner_id = ? THEN 'owner' ELSE 'reader' END AS role,
   CASE WHEN p.state IN ('pending', 'failed') THEN p.state END AS formatting,
   CASE WHEN p.content IS NOT NULL THEN json_object(
-    'en', json_object('title', json_extract(p.content, '$.en.title'), 'summary', json_extract(p.content, '$.en.summary')),
-    'es', json_object('title', json_extract(p.content, '$.es.title'), 'summary', json_extract(p.content, '$.es.summary'))
+    s.source, json_object('title', json_extract(p.content, '$.' || s.source || '.title'),
+      'summary', json_extract(p.content, '$.' || s.source || '.summary')),
+    s.target, json_object('title', json_extract(p.content, '$.' || s.target || '.title'),
+      'summary', json_extract(p.content, '$.' || s.target || '.summary'))
   ) END AS preview`;
 const UNRECORDED_ENDED = `status = 'ended'
   AND NOT EXISTS (SELECT 1 FROM recordings WHERE recordings.code = sessions.code)`;
@@ -60,7 +64,7 @@ function talkQueries(code: string, userId: string, now: number) {
       args: [now, userId, userId, userId, userId, code],
     },
     {
-      sql: `SELECT c.id, c.en, c.es FROM captions c WHERE c.code IN (
+      sql: `SELECT c.id, c.original, c.translation FROM captions c WHERE c.code IN (
         SELECT s.code ${TALK_ACCESS} AND s.code = ? AND (p.content IS NULL OR s.owner_id = ?)
       ) ORDER BY c.id`,
       args: [userId, userId, code, userId],
@@ -68,10 +72,15 @@ function talkQueries(code: string, userId: string, now: number) {
   ];
 }
 
+function readCaption(row: Row, { source, target }: LanguagePair): Caption {
+  return captionSchema.parse({ id: row.id, [source]: row.original, [target]: row.translation });
+}
+
 function talkDetails(row: Row, captions: Row[]): Transcript {
+  const talk = talkSummary(row);
   return {
-    talk: talkSummary(row),
-    captions: captions.map((caption) => captionSchema.parse(caption)),
+    talk,
+    captions: captions.map((caption) => readCaption(caption, talk)),
     shareToken: row.share_token === null ? null : String(row.share_token),
     ...(typeof row.content === "string" && {
       post: postSchema.parse(JSON.parse(row.content)),
@@ -93,12 +102,12 @@ export async function openStore(db: Client, now: number) {
   await db.batch(
     [
       `CREATE TABLE IF NOT EXISTS sessions (
-      code TEXT PRIMARY KEY, title TEXT NOT NULL, source TEXT NOT NULL,
+      code TEXT PRIMARY KEY, title TEXT NOT NULL, source TEXT NOT NULL, target TEXT NOT NULL,
       status TEXT NOT NULL, started_at INTEGER NOT NULL, owner_id TEXT NOT NULL,
       expires_at INTEGER NOT NULL
     )`,
       `CREATE TABLE IF NOT EXISTS captions (
-      code TEXT NOT NULL, id INTEGER NOT NULL, en TEXT NOT NULL, es TEXT NOT NULL,
+      code TEXT NOT NULL, id INTEGER NOT NULL, original TEXT NOT NULL, translation TEXT NOT NULL,
       PRIMARY KEY (code, id)
     ) WITHOUT ROWID`,
       "CREATE TABLE IF NOT EXISTS groq_requests (day INTEGER NOT NULL, owner_id TEXT NOT NULL)",
@@ -119,6 +128,21 @@ export async function openStore(db: Client, now: number) {
     ],
     "write",
   );
+  // Legacy captions were stored in English/Spanish order regardless of which was spoken.
+  const columns = await db.execute("PRAGMA table_info(sessions)");
+  if (!columns.rows.some((row) => row.name === "target")) {
+    await db.batch(
+      [
+        "ALTER TABLE sessions ADD COLUMN target TEXT",
+        "UPDATE sessions SET target = CASE source WHEN 'en' THEN 'es' ELSE 'en' END",
+        "ALTER TABLE captions RENAME COLUMN en TO original",
+        "ALTER TABLE captions RENAME COLUMN es TO translation",
+        `UPDATE captions SET original = translation, translation = original
+        WHERE code IN (SELECT code FROM sessions WHERE source = 'es')`,
+      ],
+      "write",
+    );
+  }
   await db.batch(
     [
       ["UPDATE sessions SET status = 'ended' WHERE status <> 'ended' AND expires_at <= ?", [now]],
@@ -135,7 +159,7 @@ export async function openStore(db: Client, now: number) {
         [
           ["SELECT * FROM sessions WHERE expires_at > ?", [now - ENDED_RETENTION_MS]],
           [
-            `SELECT c.code, c.id, c.en, c.es FROM sessions s JOIN captions c
+            `SELECT c.code, c.id, c.original, c.translation, s.source, s.target FROM sessions s JOIN captions c
               ON c.code = s.code AND c.id >= COALESCE((
                 SELECT id FROM captions WHERE code = s.code ORDER BY id DESC LIMIT 1 OFFSET ?
               ), 0)
@@ -149,7 +173,7 @@ export async function openStore(db: Client, now: number) {
       for (const row of captions!.rows) {
         const code = String(row.code);
         const list = byCode.get(code) ?? [];
-        list.push(captionSchema.parse(row));
+        list.push(readCaption(row, languagePair.parse(row)));
         byCode.set(code, list);
       }
       return rooms!.rows.map((row) => ({
@@ -177,12 +201,13 @@ export async function openStore(db: Client, now: number) {
               ]
             : []),
           [
-            `INSERT INTO sessions (code, title, source, status, started_at, owner_id, expires_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (code) DO NOTHING`,
+            `INSERT INTO sessions (code, title, source, target, status, started_at, owner_id, expires_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (code) DO NOTHING`,
             [
               session.code,
               session.title,
               session.source,
+              session.target,
               session.status,
               session.startedAt,
               ownerId,
@@ -214,16 +239,16 @@ export async function openStore(db: Client, now: number) {
       );
     },
 
-    async saveCaption(code: string, expiresAt: number, caption: Caption | null) {
+    async saveCaption({ code, source, target }: Session, expiresAt: number, caption: Caption | null) {
       const [updated] = await db.batch(
         [
           ["UPDATE sessions SET expires_at = ? WHERE code = ? AND status = 'live'", [expiresAt, code]],
           ...(caption
             ? [
                 {
-                  sql: `INSERT INTO captions (code, id, en, es)
+                  sql: `INSERT INTO captions (code, id, original, translation)
                     SELECT code, ?, ?, ? FROM sessions WHERE code = ? AND status = 'live'`,
-                  args: [caption.id, caption.en, caption.es, code],
+                  args: [caption.id, caption[source]!, caption[target]!, code],
                 },
                 {
                   sql: `DELETE FROM captions WHERE code = ? AND id <= ?
@@ -254,6 +279,7 @@ export async function openStore(db: Client, now: number) {
     },
 
     async editPost(code: string, userId: string, now: number, revision: number, post: Post) {
+      const keys = Object.keys(post);
       const [updated, talk, captions] = await db.batch(
         [
           {
@@ -262,8 +288,9 @@ export async function openStore(db: Client, now: number) {
               FROM sessions s JOIN recordings r USING (code) LEFT JOIN recording_posts p USING (code)
               WHERE s.code = ? AND s.owner_id = ? AND (s.status = 'ended' OR s.expires_at <= ?)
                 AND COALESCE(p.revision, 0) = ?
+                AND s.source IN (?, ?) AND s.target IN (?, ?)
               ON CONFLICT (code) DO UPDATE SET state = 'ready', content = excluded.content, revision = excluded.revision`,
-            args: [JSON.stringify(post), code, userId, now, revision],
+            args: [JSON.stringify(post), code, userId, now, revision, ...keys, ...keys],
           },
           ...talkQueries(code, userId, now),
         ],
@@ -272,6 +299,7 @@ export async function openStore(db: Client, now: number) {
       const row = talk!.rows[0];
       if (!row || row.role !== "owner") return null;
       if (row.status !== "ended") return "active";
+      if (!keys.includes(String(row.source)) || !keys.includes(String(row.target))) return "languages";
       if (!updated!.rowsAffected) return "stale";
       return talkDetails(row, captions!.rows);
     },
@@ -300,19 +328,20 @@ export async function openStore(db: Client, now: number) {
       const next = "SELECT code FROM recording_posts WHERE state = 'pending' ORDER BY rowid LIMIT 1";
       const [job, captions] = await db.batch(
         [
-          `SELECT s.code, s.source, p.job_id FROM sessions s JOIN recording_posts p USING (code)
+          `SELECT s.code, s.source, s.target, p.job_id FROM sessions s JOIN recording_posts p USING (code)
             WHERE s.code = (${next})`,
-          `SELECT id, en, es FROM captions WHERE code = (${next}) ORDER BY id`,
+          `SELECT id, original, translation FROM captions WHERE code = (${next}) ORDER BY id`,
         ],
         "read",
       );
       const row = job!.rows[0];
       if (!row) return null;
+      const pair = languagePair.parse(row);
       return {
         code: String(row.code),
         jobId: String(row.job_id),
-        source: sessionSchema.shape.source.parse(row.source),
-        captions: captions!.rows.map((caption) => captionSchema.parse(caption)),
+        pair,
+        captions: captions!.rows.map((caption) => readCaption(caption, pair)),
       };
     },
 
@@ -390,12 +419,12 @@ export async function openStore(db: Client, now: number) {
       const [talk, captions] = await db.batch(
         [
           [
-            `SELECT s.title, s.source, s.started_at, p.content FROM sessions s JOIN recordings r USING (code)
+            `SELECT s.title, s.source, s.target, s.started_at, p.content FROM sessions s JOIN recordings r USING (code)
           LEFT JOIN recording_posts p USING (code) WHERE r.share_token = ?`,
             [token],
           ],
           [
-            `SELECT id, en, es FROM captions WHERE code = (
+            `SELECT id, original, translation FROM captions WHERE code = (
           SELECT r.code FROM recordings r LEFT JOIN recording_posts p USING (code)
           WHERE r.share_token = ? AND p.content IS NULL
         ) ORDER BY id`,
@@ -406,9 +435,10 @@ export async function openStore(db: Client, now: number) {
       );
       const row = talk!.rows[0];
       if (!row) return null;
+      const info = talkInfo.parse({ ...row, startedAt: row.started_at });
       return {
-        talk: talkInfo.parse({ ...row, startedAt: row.started_at }),
-        captions: captions!.rows.map((caption) => captionSchema.parse(caption)),
+        talk: info,
+        captions: captions!.rows.map((caption) => readCaption(caption, info)),
         ...(typeof row.content === "string" && { post: postSchema.parse(JSON.parse(row.content)) }),
       };
     },

@@ -1,4 +1,12 @@
-import { transcript, type Caption, type Post, type Session, type Transcript } from "@angel/protocol";
+import {
+  captionBody,
+  transcript,
+  type Caption,
+  type Language,
+  type Post,
+  type Session,
+  type Transcript,
+} from "@angel/protocol";
 import { ApiError } from "./api";
 
 const key = "demo:talks";
@@ -13,32 +21,18 @@ function save(entry: Transcript) {
 }
 
 export function saveRehearsal(session: Session, captions: Caption[]) {
-  const { code, title, startedAt, source } = session;
-  const talk = { code, title, startedAt, source, role: "owner", status: "ended" } as const;
+  const { code, title, startedAt, source, target } = session;
+  const talk = { code, title, startedAt, source, target, role: "owner", status: "ended" } as const;
   if (!captions.length) {
     save({ talk, captions, shareToken: null });
     return;
   }
 
-  const body = (lang: "en" | "es") =>
-    captions.map((entry, i) => (i === 0 ? "" : i % 3 === 0 ? "\n\n" : " ") + entry[lang]).join("");
-  const welcome = captions.length < 3;
-  const post = {
-    en: {
-      title: welcome ? "A welcome to our ward" : "Small ways to serve one another",
-      summary: welcome
-        ? "The meeting opens with a welcome to everyone present."
-        : "A weekly invitation to reach out to someone in the ward.",
-      body: body("en"),
-    },
-    es: {
-      title: welcome ? "Una bienvenida a nuestro barrio" : "Pequeñas formas de servirnos unos a otros",
-      summary: welcome
-        ? "La reunión comienza con una bienvenida a todos los presentes."
-        : "Una invitación semanal a acercarnos a alguien del barrio.",
-      body: body("es"),
-    },
-  };
+  function page(lang: Language) {
+    const body = captionBody(captions, lang, (i) => i % 3 === 0);
+    return { title, summary: captions[0]![lang]!, body };
+  }
+  const post = { [source]: page(source), [target]: page(target) };
   save({ talk: { ...talk, preview: post }, post, captions: [], shareToken: null });
 }
 

@@ -1,49 +1,59 @@
 import type { Caption, Language, Session } from "@angel/protocol";
 import { ArrowDown, AudioLines } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { readerText } from "@/lib/reader-text";
 import type { useRoom } from "@/lib/use-room";
 
 export function Status({
   status,
   connection,
-  es,
+  locale,
   demo,
+  transcribing,
 }: {
   status: Session["status"];
   connection: ReturnType<typeof useRoom>["connection"];
-  es: boolean;
+  locale: Language;
   demo: boolean;
+  transcribing?: boolean;
 }) {
-  const label = {
-    live: es ? "En vivo" : "Live",
-    paused: es ? "En pausa" : "Paused",
-    ended: es ? "Finalizada" : "Ended",
-  };
+  const text = readerText[locale];
   const waiting = connection !== "online";
   return (
     <div className="status" role="status" data-status={waiting ? "waiting" : status}>
       {demo && "Demo · "}
-      {waiting ? (es ? "Conectando…" : "Connecting…") : label[status]}
+      {waiting ? text.connecting : text[status]}
+      {!waiting && status === "live" && transcribing && (
+        <span className="processing">{text.transcribing}</span>
+      )}
     </div>
   );
 }
 
 export function Captions({
   captions,
+  host,
   language,
+  other,
+  paused,
+  transcribing,
   both,
   size,
-  es,
+  locale,
 }: {
   captions: Caption[];
+  host?: boolean;
   language: Language;
+  other: Language;
+  paused: boolean;
+  transcribing?: boolean;
   both: boolean;
   size: number;
-  es: boolean;
+  locale: Language;
 }) {
+  const text = readerText[locale];
   const ref = useRef<HTMLDivElement>(null);
   const [following, setFollowing] = useState(true);
-  const other = language === "en" ? "es" : "en";
   useEffect(() => {
     if (ref.current && following) ref.current.scrollTop = ref.current.scrollHeight;
   }, [following, captions, language, both, size]);
@@ -64,20 +74,34 @@ export function Captions({
         {!captions.length && (
           <div className="waiting">
             <AudioLines size={32} />
-            {es ? "Esperando las primeras palabras…" : "Waiting for the first words…"}
+            {paused
+              ? text.paused
+              : transcribing
+                ? text.preparing
+                : host
+                  ? locale === "es"
+                    ? "Los subtítulos aparecerán aquí en unos segundos."
+                    : "Captions will appear here after a short delay."
+                  : text.waiting}
           </div>
         )}
         {captions.map((item) => (
           <div key={item.id} className="phrase">
-            <p lang={language}>{item[language]}</p>
-            {both && <p lang={other}>{item[other]}</p>}
+            <p lang={language} dir="auto">
+              {item[language]}
+            </p>
+            {both && (
+              <p lang={other} dir="auto">
+                {item[other]}
+              </p>
+            )}
           </div>
         ))}
       </div>
       {!following && (
         <button className="primary jump compact" onClick={() => setFollowing(true)}>
           <ArrowDown />
-          {es ? "Ir al final" : "Jump to latest"}
+          {text.latest}
         </button>
       )}
     </div>
