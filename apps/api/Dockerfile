@@ -9,5 +9,6 @@ COPY packages/protocol/src ./packages/protocol/src
 COPY apps/api/src ./apps/api/src
 WORKDIR /app/apps/api
 ENV TURSO_DATABASE_URL=file:/data/angel.db
+ENV RECORDING_DIR=/data/.recordings
 EXPOSE 3001
 CMD ["sh", "-c", "install -d -m 700 -o bun -g bun /data && exec setpriv --reuid=bun --regid=bun --clear-groups bun src/index.ts"]
