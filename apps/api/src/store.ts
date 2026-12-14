@@ -379,6 +379,15 @@ export async function openStore(db: Client, now: number) {
       };
     },
 
+    async skipEmptyRecording(code: string, jobId: string) {
+      const result = await db.execute({
+        sql: `DELETE FROM recording_posts WHERE code = ? AND job_id = ? AND state = 'pending'
+          AND audio = 'pcm' AND NOT EXISTS (SELECT 1 FROM captions WHERE code = ?)`,
+        args: [code, jobId, code],
+      });
+      return result.rowsAffected === 1;
+    },
+
     async saveRebuild(code: string, jobId: string, pair: LanguagePair, captions: Caption[]) {
       const pending = `code = ? AND job_id = ? AND state = 'pending' AND audio = 'pcm'`;
       const lines = captions.map((line) => [line.id, line[pair.source], line[pair.target]]);

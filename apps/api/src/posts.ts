@@ -25,6 +25,11 @@ export function startPosts(
       const remaining = job.audioUntil - now();
       if (!streaming?.rebuild || remaining <= 0) throw new Error("Recording unavailable");
       const path = recordingFile(streaming.directory, job.jobId);
+      const file = Bun.file(path);
+      if (!file.size && (await file.exists()) && (await store.skipEmptyRecording(job.code, job.jobId))) {
+        await removeRecording(path);
+        return null;
+      }
       const deadline = AbortSignal.timeout(remaining);
       captions = await streaming.rebuild(path, job.pair, AbortSignal.any([signal, deadline]));
       signal.throwIfAborted();

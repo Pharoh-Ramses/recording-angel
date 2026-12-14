@@ -229,3 +229,28 @@ test("owner edits and deletion cancel audio jobs and stale writes cannot replace
   await until(async () => !(await next.exists()));
   expect(await details()).toBeNull();
 });
+
+test("ending before any audio arrives does not generate a post or report a failed transcription", async () => {
+  const { path, exists } = await record();
+  await Bun.write(path, new Uint8Array());
+  await store.status(code, "ended", now());
+  start(async () => {
+    throw new Error("No audio to transcribe");
+  });
+  await until(async () => (await details())?.talk.formatting !== "pending");
+  const result = await details();
+  expect(result?.talk.formatting).toBeUndefined();
+  expect(result?.post).toBeUndefined();
+  expect(result?.captions).toEqual([]);
+  await until(async () => !(await exists()));
+});
+
+test("an empty second pass cannot erase live speech", async () => {
+  const { exists } = await record();
+  await store.saveCaption(session, 100, live);
+  await store.status(code, "ended", now());
+  start(async () => []);
+  await until(async () => (await details())?.talk.formatting === "failed");
+  expect((await details())?.captions).toEqual([live]);
+  expect(await exists()).toBe(true);
+});
