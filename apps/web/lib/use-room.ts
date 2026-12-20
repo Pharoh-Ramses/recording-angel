@@ -73,6 +73,7 @@ export function useRoom(code: string, host = false) {
       setRoom((current) => current && { ...current, reveals: undefined });
     }
     motion.addEventListener("change", resetMotion);
+    const order = host ? undefined : listenerStream();
     let socket: WebSocket;
     let timer: number;
     let attempt = 0;
@@ -81,7 +82,6 @@ export function useRoom(code: string, host = false) {
     function connect() {
       const url = socketUrl(code, "ws");
       if (host) url.searchParams.set("host", "1");
-      const order = host ? undefined : listenerStream();
       socket = new WebSocket(url);
       function receive(message: SessionEvent) {
         if (message.type === "snapshot") {

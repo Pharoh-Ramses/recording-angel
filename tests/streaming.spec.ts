@@ -98,6 +98,8 @@ test("the studio shows drafts immediately and pairs late, revised and missing tr
   await expect(log.getByText(longer)).toHaveAttribute("aria-busy", "false");
   await expect(source).toHaveText([first.en, second.en, draft]);
   const checkColumns = async () => {
+    // Let the resize observer pin the draft before measuring either column.
+    await expect(log.getByText(draft)).toBeInViewport({ ratio: 1 });
     for (const [enText, esText] of [
       [first.en, longer],
       [second.en, es],
@@ -107,7 +109,6 @@ test("the studio shows drafts immediately and pairs late, revised and missing tr
       expect(left!.x + left!.width).toBeLessThan(right!.x);
       expect(left!.y).toBeCloseTo(right!.y, 0);
     }
-    await expect(log.getByText(draft)).toBeInViewport({ ratio: 1 });
     expect(await log.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
   };
   await checkColumns();
@@ -463,6 +464,33 @@ test("a bilingual listener joining mid-translation keeps live speech and skips f
   send({ type: "status", status: "live", draft: "Next week" });
   await expect(log.locator("p[lang=en]").last()).toHaveText("Next week");
   await expect(target).toHaveText([second.es, "Escuchamos."]);
+});
+
+test("reconnecting after a pause keeps released translations and accepts a late final", async ({ page }) => {
+  const first = { id: 1, en: "One", es: "" };
+  const second = { id: 2, en: "Two", es: "Dos" };
+  let resumed = false;
+  let send!: (event: unknown) => void;
+  let disconnect!: () => void;
+  await page.routeWebSocket("**/RECORDED/ws", (ws) => {
+    send = (event) => ws.send(JSON.stringify(event));
+    disconnect = () => void ws.close({ code: 4001 });
+    send({ type: "snapshot", session, listeners: resumed ? 2 : 1, captions: [first, second] });
+  });
+  await page.goto("/s/RECORDED");
+  const log = page.getByRole("log");
+  const translations = log.locator("p[lang=es]");
+  await expect(log).toContainText("Traduciendo");
+  await expect(translations).toHaveCount(0);
+  send({ type: "status", status: "paused" });
+  send({ type: "status", status: "live" });
+  await expect(translations).toHaveText(["Dos"]);
+  resumed = true;
+  disconnect();
+  await expect(page.getByText("2 oyentes")).toBeVisible();
+  await expect(translations).toHaveText(["Dos"]);
+  send({ type: "caption", caption: { ...first, es: "Uno" } });
+  await expect(translations).toHaveText(["Uno", "Dos"]);
 });
 
 test("reading position survives late translations, a rolling caption window and new drafts", async ({

@@ -8,7 +8,7 @@ export const CAPTION_LIMIT = 50;
 // version of each later line until its turn, without holding back the source.
 export function listenerStream() {
   const pending = new Map<number, Caption>();
-  const gaps = new Set<number>();
+  let gaps = new Set<number>();
   let target: Language;
   let live = false;
   let latest = 0;
@@ -40,12 +40,15 @@ export function listenerStream() {
   return (message: SessionEvent): SessionEvent[] => {
     if (message.type === "snapshot") {
       pending.clear();
-      gaps.clear();
+      // A pause released the translations after these gaps. On reconnect,
+      // keep only gaps that are still unfinished and in the new window.
+      const previousGaps = gaps;
+      gaps = new Set();
       target = message.session.target;
       live = message.session.status === "live";
       latest = message.captions.at(-1)?.id ?? 0;
       const captions = message.captions.map((line) => {
-        if (!live) {
+        if (!live || previousGaps.has(line.id)) {
           if (!settled(line)) gaps.add(line.id);
           return line.translationDraft ? sourceOnly(line) : line;
         }
