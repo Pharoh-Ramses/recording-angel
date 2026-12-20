@@ -15,15 +15,19 @@ function suffix(text: string, committed: string) {
   let offset = 0;
   let matched = 0;
   for (const character of text) {
+    if (matched === committed.length) break;
     if (!/[\s\p{P}]/u.test(character)) {
-      if (matched === committed.length) break;
       const lower = character.toLowerCase();
       if (!committed.startsWith(lower, matched)) return;
       matched += lower.length;
     }
     offset += character.length;
   }
-  if (matched === committed.length) return text.slice(offset);
+  if (matched !== committed.length) return;
+  // Skip punctuation from the locked phrase, but keep the sign of a new number.
+  const rest = text.slice(offset);
+  const start = rest.search(/[^\s\p{P}]|\p{Pd}[.,]?\p{Nd}/u);
+  return start < 0 ? "" : rest.slice(start);
 }
 
 function normalized(text: string) {

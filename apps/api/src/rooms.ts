@@ -517,10 +517,6 @@ export async function createRooms(mode: Mode, now: () => number) {
       const { store, streaming } = mode;
       const { recordingId } = room;
       const phase = room.phase.signal;
-      if (room.recording?.captureId === connection.captureId) {
-        if (room.recording.attempt >= connection.attempt) throw new HttpError(409, "Outdated connection.");
-        await room.recording.release();
-      }
       const released = Promise.withResolvers<void>();
       const recording = {
         ...connection,
@@ -529,9 +525,15 @@ export async function createRooms(mode: Mode, now: () => number) {
           return released.promise;
         },
       };
-      const file = await queue(room, "mutations", async () => {
+      const acquire = async () => {
         assertLive(room, phase);
-        if (room.recording) throw new HttpError(409, "Another host is recording.");
+        const active = room.recording;
+        if (active) {
+          if (active.captureId !== connection.captureId)
+            throw new HttpError(409, "Another host is recording.");
+          if (active.attempt >= connection.attempt) throw new HttpError(409, "Outdated connection.");
+          return active;
+        }
         const file = await openRecording(streaming.directory, recordingId, async () => {
           if (!(await store.reserveGroqRequest(now(), room.ownerId))) {
             throw new HttpError(429, "Daily audio limit reached.");
@@ -545,7 +547,15 @@ export async function createRooms(mode: Mode, now: () => number) {
         clearTimeout(room.disconnected);
         room.recording = recording;
         return file;
-      });
+      };
+      let result = await queue(room, "mutations", acquire);
+      while ("release" in result) {
+        // Closing also uses the mutation queue. Wait outside it, then recheck
+        // in case a newer attempt acquired the microphone during the handoff.
+        await result.release();
+        result = await queue(room, "mutations", acquire);
+      }
+      const file = result;
       const abort = () => {
         if (stopped) void close().catch(logFailure);
         else fail(new HttpError(409, "Session is no longer live."));

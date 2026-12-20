@@ -63,6 +63,7 @@ export function watchRoom(
   publish: (feed: Feed) => void,
   host = false,
 ) {
+  const order = host ? undefined : listenerStream();
   let room: Room | undefined;
   let socket: WebSocket | undefined;
   let timer: ReturnType<typeof setTimeout>;
@@ -95,7 +96,6 @@ export function watchRoom(
       return;
     }
     let ready = false;
-    const order = host ? undefined : listenerStream();
     timer = setTimeout(lost, 10000);
     // Android registers the native socket only after the handshake. close()
     // during CONNECTING can be a no-op when a screen unmounts or retries.
