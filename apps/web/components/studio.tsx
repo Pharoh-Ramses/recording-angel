@@ -74,6 +74,19 @@ export function Studio({
     }
   }, [error, sessionStatus, busy, demo, code, finished, mic]);
 
+  // End can finish a sample translation. The last socket update can arrive
+  // on either side of the HTTP reply, so save from the settled room.
+  useEffect(() => {
+    if (!demo || !ended || savedDemo) return;
+    if (connection === "online" && room?.session.status !== "ended") return;
+    try {
+      saveRehearsal(session, room?.captions.filter((line) => line[target]) ?? []);
+      setSavedDemo(true);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Could not save this rehearsal.");
+    }
+  }, [demo, ended, savedDemo, connection, room, session, target, setError]);
+
   async function command(operation: "pause" | "resume" | "end") {
     setBusy(true);
     setError("");
@@ -91,10 +104,6 @@ export function Studio({
         await api.command(code, operation);
         if (operation === "end") {
           setEnded(true);
-          if (demo) {
-            saveRehearsal(session, room?.captions ?? []);
-            setSavedDemo(true);
-          }
         }
       }
     } catch (err) {

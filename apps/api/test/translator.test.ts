@@ -74,3 +74,49 @@ test("Grok translates the current phrase without storing speech or accepting par
     await server.stop(true);
   }
 });
+
+test("Grok handles split UTF-8 and SSE frames, respects the final text and rejects incomplete events", async () => {
+  let events: object[] = [];
+  const server = Bun.serve({
+    port: 0,
+    fetch() {
+      const payload = events.map((event) => "data: " + JSON.stringify(event) + "\r\n\r\n").join("");
+      const bytes = new TextEncoder().encode(": heartbeat\r\n\r\n" + payload);
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            for (const byte of bytes) controller.enqueue(Uint8Array.of(byte));
+            controller.close();
+          },
+        }),
+        { headers: { "Content-Type": "text/event-stream" } },
+      );
+    },
+  });
+  try {
+    const run = grokTranslator("test", server.url.origin);
+    const pair = { source: "en", target: "ja" } as const;
+    const previews: string[] = [];
+    const translate = () =>
+      run("Today", pair, new AbortController().signal, undefined, (text) => previews.push(text));
+    const delta = { type: "response.output_text.delta", delta: "今日は" };
+    const completion = {
+      type: "response.completed",
+      response: {
+        status: "completed",
+        output: [{ type: "message", content: [{ type: "output_text", text: "今日は晴れです。" }] }],
+      },
+    };
+    events = [delta, completion];
+    expect(await translate()).toBe("今日は晴れです。");
+    expect(previews).toEqual(["今日"]);
+    events = [delta, { type: "response.incomplete" }, completion];
+    await expect(translate()).rejects.toThrow("incomplete response");
+    events = [{ ...delta, delta: "一".repeat(2001) }, completion];
+    await expect(translate()).rejects.toThrow("oversized caption");
+    events = [delta, { type: "response.output_text.done", text: "今日は晴れです。" }];
+    await expect(translate()).rejects.toThrow("incomplete response");
+  } finally {
+    await server.stop(true);
+  }
+});

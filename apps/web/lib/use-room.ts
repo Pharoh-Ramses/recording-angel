@@ -1,31 +1,53 @@
 import { useEffect, useState } from "react";
 import { event, sessionCode, type Caption, type SessionEvent } from "@angel/protocol";
 import { socketUrl } from "./api";
-import { queueTranslation } from "./translation-stream";
+import { queueWords } from "./caption-stream";
 
 export type Room = Extract<SessionEvent, { type: "snapshot" }> & {
-  reveals?: ReturnType<typeof queueTranslation>;
+  reveals?: ReturnType<typeof queueWords>;
 };
 
-function addCaption(room: Room, caption: Caption, received: number): Room {
+function clearPreviews(captions: Caption[]) {
+  return captions.map((line) => (line.translationDraft ? { ...line, translationDraft: undefined } : line));
+}
+
+function addCaption(
+  room: Room,
+  message: Extract<SessionEvent, { type: "caption" }>,
+  received?: number,
+): Room {
+  const { caption } = message;
   const { captions, session } = room;
   const index = captions.findIndex((line) => line.id === caption.id);
   if (index < 0 && captions.length && caption.id < captions[captions.length - 1].id) return room;
-  const translation = caption[session.target];
-  const reveals =
-    translation && !captions[index]?.[session.target] && session.status === "live"
-      ? queueTranslation(room.reveals, caption.id, translation, session.target, received)
-      : room.reveals;
+  const prior = captions[index];
+  const { target } = session;
+  const translation = caption[target] || caption.translationDraft;
+  const previous = prior?.[target] || prior?.translationDraft;
+  let reveals =
+    received !== undefined && session.status === "live"
+      ? queueWords(
+          room.reveals,
+          caption.id,
+          translation,
+          previous,
+          target,
+          received,
+          !!(caption.translationDraft || prior?.translationDraft),
+        )
+      : undefined;
   if (index >= 0) {
     const updated = captions.slice();
     updated[index] = caption;
     return { ...room, captions: updated, reveals };
   }
+  const commit = caption[target] === "" && !caption.translationDraft;
+  if (commit) reveals = reveals?.filter((line) => line.id !== "draft");
   return {
     ...room,
     reveals,
     captions: [...captions.slice(-99), caption],
-    draft: caption[session.target] ? room.draft : undefined,
+    draft: commit ? message.draft : room.draft,
   };
 }
 
@@ -42,6 +64,11 @@ export function useRoom(code: string, host = false) {
       setConnection("missing");
       return;
     }
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    function resetMotion() {
+      setRoom((current) => current && { ...current, reveals: undefined });
+    }
+    motion.addEventListener("change", resetMotion);
     let socket: WebSocket;
     let timer: number;
     let attempt = 0;
@@ -60,7 +87,7 @@ export function useRoom(code: string, host = false) {
           setRoom(message);
           if (message.session.status === "ended") stopped = true;
         } else {
-          const received = performance.now();
+          const received = motion.matches ? undefined : performance.now();
           if (message.type === "status" && message.status === "ended") stopped = true;
           setRoom((current) => {
             if (!current) return;
@@ -68,7 +95,19 @@ export function useRoom(code: string, host = false) {
               case "status":
                 return {
                   ...current,
-                  reveals: message.status === "live" ? current.reveals : undefined,
+                  captions: message.status === "live" ? current.captions : clearPreviews(current.captions),
+                  reveals:
+                    message.status === "live" && received !== undefined
+                      ? queueWords(
+                          current.reveals,
+                          "draft",
+                          message.draft,
+                          current.draft,
+                          current.session.source,
+                          received,
+                          true,
+                        )
+                      : undefined,
                   transcribing: message.transcribing,
                   draft: message.draft,
                   warning: message.warning,
@@ -77,7 +116,7 @@ export function useRoom(code: string, host = false) {
               case "listeners":
                 return { ...current, listeners: message.listeners };
               case "caption":
-                return addCaption(current, message.caption, received);
+                return addCaption(current, message, received);
             }
           });
         }
@@ -94,6 +133,7 @@ export function useRoom(code: string, host = false) {
           (current) =>
             current && {
               ...current,
+              captions: clearPreviews(current.captions),
               draft: undefined,
               transcribing: false,
               warning: undefined,
@@ -106,6 +146,7 @@ export function useRoom(code: string, host = false) {
     connect();
     return () => {
       stopped = true;
+      motion.removeEventListener("change", resetMotion);
       clearTimeout(timer);
       socket.close();
     };

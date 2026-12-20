@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { event, recordingReply, session, type SessionEvent } from "@angel/protocol";
 import { createClient } from "@libsql/client";
+import { grokTranslator } from "../src/grok-text";
 import { recordingFile } from "../src/recording";
 import { startApi } from "../src/server";
 import { openStore } from "../src/store";
@@ -28,7 +29,14 @@ function frame(offset: number, ...bytes: number[]) {
   return buffer;
 }
 
-async function fixture(translate = async (text: string, context?: string) => "translated " + text) {
+async function fixture(
+  translate: (
+    text: string,
+    context: string | undefined,
+    preview: (value: string) => void,
+    signal: AbortSignal,
+  ) => Promise<string> = async (text) => "translated " + text,
+) {
   const directory = await mkdtemp(join(tmpdir(), "angel-stream-"));
   cleanup.push(() => rm(directory, { recursive: true, force: true }));
   const audio: Buffer[] = [];
@@ -68,7 +76,7 @@ async function fixture(translate = async (text: string, context?: string) => "tr
         key: "test-key",
         keyterms: ["one", "two"],
         url: grok.url.href.replace("http:", "ws:"),
-        translate: (text, _pair, _signal, context) => translate(text, context),
+        translate: (text, _pair, signal, context, preview) => translate(text, context, preview!, signal),
         rebuild: async () => [],
       },
     },
@@ -128,8 +136,13 @@ async function fixture(translate = async (text: string, context?: string) => "tr
       socket.send(JSON.stringify({ type: "transcript.created" }));
       return {
         ...handshake!,
-        say(text: string, is_final = false, speech_final = false) {
-          socket.send(JSON.stringify({ type: "transcript.partial", text, is_final, speech_final }));
+        say(
+          text: string,
+          is_final = false,
+          speech_final = false,
+          words?: { text: string; start: number; end: number }[],
+        ) {
+          socket.send(JSON.stringify({ type: "transcript.partial", text, is_final, speech_final, words }));
         },
         fail() {
           provider = undefined;
@@ -210,11 +223,17 @@ test("partial phrases stay visible, translate together and never repeat after cu
   await viewer.wait((entry) => entry.type === "status" && entry.draft === "Next");
   const talk = () => app.store.talk(app.room.code, "owner", Date.now());
   expect((await talk())?.captions.map((line) => line.es)).toEqual(["", ""]);
-  expect(contexts.length).toBe(1);
+  expect(contexts.length).toBe(2);
   first.resolve();
-  for (let id = 1; id <= 2; id++) {
-    expect(await nextCaption()).toMatchObject({ caption: { id, es: expect.stringMatching(/^translated /) } });
-  }
+  expect([await nextCaption(), await nextCaption()]).toEqual(
+    expect.arrayContaining(
+      [1, 2].map((id) =>
+        expect.objectContaining({
+          caption: expect.objectContaining({ id, es: expect.stringMatching(/^translated /) }),
+        }),
+      ),
+    ),
+  );
   expect(contexts[1]).toContain("Good morning,");
   expect((await talk())?.captions[1]?.es).toBe("translated More to say.");
   expect(await app.viewer().next()).toMatchObject({ type: "snapshot", draft: "Next" });
@@ -403,4 +422,187 @@ test("a last translation taking over a second reaches listeners before the host 
       (message.type === "status" && message.status === "ended"),
   );
   expect(last).toMatchObject({ type: "caption", caption: { es: "Hasta mañana." } });
+});
+
+test("a locked chunk reaches listeners promptly with its remaining draft, even without a pause", async () => {
+  const app = await fixture();
+  const viewer = app.viewer();
+  const writer = await app.writer();
+  await writer.next();
+  writer.socket.send(frame(0, 0, 1));
+  await writer.next();
+  const grok = await app.grok("We heard the news and rejoiced.");
+  grok.say("We heard the news and");
+  await viewer.wait((e) => e.type === "status" && e.draft === "We heard the news and");
+  grok.say("We heard");
+  grok.say("We heard the news and rejoiced");
+  const next = await viewer.wait((e) => e.type === "status");
+  expect(next).toMatchObject({ draft: "We heard the news and rejoiced" });
+  const start = performance.now();
+  grok.say("We heard the news", true);
+  const first = await viewer.wait((e) => e.type === "caption");
+  expect(first).toMatchObject({ caption: { en: "We heard the news", es: "" }, draft: "and rejoiced" });
+  const elapsed = Math.round(performance.now() - start);
+  console.log("Locked chunk to listener (local provider):", elapsed, "ms");
+  expect(elapsed).toBeLessThan(1200);
+  expect(await app.viewer().next()).toMatchObject({ draft: "and rejoiced" });
+  grok.say("We heard the news and rejoiced.", true, true);
+  writer.socket.send(JSON.stringify({ type: "finish" }));
+  expect(await writer.next()).toMatchObject({ type: "finished" });
+  const talk = await app.store.talk(app.room.code, "owner", Date.now());
+  expect(talk?.captions.map((line) => line.en)).toEqual(["We heard the news", "and rejoiced."]);
+});
+
+test("a stalled translation cannot block the next one or misplace its preview", async () => {
+  const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  const started: string[] = [];
+  const app = await fixture(async (text, context, preview) => {
+    const index = started.push(text) - 1;
+    preview("preview " + text);
+    await gates[index]?.promise;
+    return "translated " + text;
+  });
+  const viewer = app.viewer();
+  const writer = await app.writer();
+  await writer.next();
+  writer.socket.send(frame(0, 0, 1));
+  await writer.next();
+  const grok = await app.grok();
+  for (const text of ["one", "two", "three"]) grok.say(text, true, true);
+  grok.say("still speaking");
+  await viewer.wait((e) => e.type === "status" && e.draft === "still speaking");
+  expect(started).toEqual(["one", "two"]);
+  gates[1]!.resolve();
+  await viewer.wait((e) => e.type === "caption" && e.caption.es === "translated three");
+  expect(await app.viewer().next()).toMatchObject({
+    draft: "still speaking",
+    captions: [
+      { id: 1, translationDraft: "preview one", es: "" },
+      { id: 2, es: "translated two" },
+      { id: 3, es: "translated three" },
+    ],
+  });
+  gates[0]!.resolve();
+  const final = await viewer.wait((e) => e.type === "caption" && e.caption.es === "translated one");
+  expect(final).not.toHaveProperty("caption.translationDraft");
+});
+
+test("a streamed translation reaches a listener before completion and only the final is stored", async () => {
+  const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
+  const server = Bun.serve({
+    port: 0,
+    async fetch(request) {
+      expect(await request.json()).toMatchObject({ stream: true, store: false });
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            streams.push(controller);
+          },
+        }),
+        {
+          headers: { "Content-Type": "text/event-stream; charset=utf-8" },
+        },
+      );
+    },
+  });
+  cleanup.push(() => server.stop(true));
+  const translate = grokTranslator("test", server.url.origin);
+  const app = await fixture((text, context, preview, signal) =>
+    translate(text, { source: "en", target: "es" }, signal, context, preview),
+  );
+  const viewer = app.viewer();
+  const writer = await app.writer();
+  await writer.next();
+  writer.socket.send(frame(0, 0, 1));
+  await writer.next();
+  const grok = await app.grok();
+  const talk = () => app.store.talk(app.room.code, "owner", Date.now());
+  const send = (data: object) => {
+    const bytes = new TextEncoder().encode("data: " + JSON.stringify(data) + "\r\n\r\n");
+    streams.at(-1)!.enqueue(bytes);
+  };
+  grok.say("Good morning to all.", true, true);
+  await until(() => streams.length === 1);
+  send({ type: "response.reasoning_summary_text.delta", delta: "never show this " });
+  send({ type: "response.output_text.delta", delta: "Bue" });
+  const start = performance.now();
+  send({ type: "response.output_text.delta", delta: "nos días a to" });
+  const preview = await viewer.wait((e) => e.type === "caption" && !!e.caption.translationDraft);
+  expect(preview).toMatchObject({ caption: { id: 1, es: "", translationDraft: "Buenos días a" } });
+  const elapsed = Math.round(performance.now() - start);
+  console.log("Complete words to listener (local SSE):", elapsed, "ms");
+  expect(elapsed).toBeLessThan(500);
+  expect(await app.viewer().next()).toMatchObject({ captions: [{ translationDraft: "Buenos días a" }] });
+  expect((await talk())?.captions).toEqual([{ id: 1, en: "Good morning to all.", es: "" }]);
+  send({ type: "response.output_text.delta", delta: "dos." });
+  send({ type: "response.completed", response: { status: "completed" } });
+  streams[0]!.close();
+  const final = await viewer.wait((e) => e.type === "caption" && !!e.caption.es);
+  expect(final).toEqual({
+    type: "caption",
+    caption: { id: 1, en: "Good morning to all.", es: "Buenos días a todos." },
+  });
+
+  grok.say("Another sentence.", true, true);
+  await until(() => streams.length === 2);
+  send({ type: "response.output_text.delta", delta: "Otra fra" });
+  await viewer.wait((e) => e.type === "caption" && e.caption.translationDraft === "Otra");
+  streams[1]!.close();
+  const withdrawn = await viewer.wait((e) => e.type === "caption");
+  expect(withdrawn).toEqual({ type: "caption", caption: { id: 2, en: "Another sentence.", es: "" } });
+  await viewer.wait((e) => e.type === "status" && e.warning === "translation");
+  expect((await talk())?.captions.map((line) => line.es)).toEqual(["Buenos días a todos.", ""]);
+});
+
+test("a revised number in a stitched final keeps the new words without repeating the meeting", async () => {
+  const app = await fixture();
+  const writer = await app.writer();
+  await writer.next();
+  writer.socket.send(frame(0, 0, 1));
+  await writer.next();
+  const grok = await app.grok("There were 20. We left.");
+  grok.say("There were twenty.", true, false, [{ text: "twenty.", start: 0.5, end: 1 }]);
+  grok.say("There were 20. We left.", true, true, [
+    { text: "There", start: 0, end: 0.3 },
+    { text: "were", start: 0.3, end: 0.5 },
+    { text: "20.", start: 0.5, end: 1 },
+    { text: "We", start: 1, end: 1.25 },
+    { text: "left.", start: 1.25, end: 1.5 },
+  ]);
+  writer.socket.send(JSON.stringify({ type: "finish" }));
+  expect(await writer.next()).toMatchObject({ type: "finished" });
+  const talk = await app.store.talk(app.room.code, "owner", Date.now());
+  expect(talk?.captions.map((line) => line.en)).toEqual(["There were twenty.", "We left."]);
+});
+
+test("a listener joining while the last source write is stalled still sees the draft", async () => {
+  const app = await fixture();
+  const viewer = app.viewer();
+  const writer = await app.writer();
+  await writer.next();
+  writer.socket.send(frame(0, 0, 1));
+  await writer.next();
+  const grok = await app.grok("Final words.");
+  grok.say("Final words");
+  await viewer.wait((e) => e.type === "status" && e.draft === "Final words");
+  const blocked = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const save = app.store.saveCaption;
+  app.store.saveCaption = async (...args) => {
+    blocked.resolve();
+    await release.promise;
+    return save(...args);
+  };
+  writer.socket.send(JSON.stringify({ type: "finish" }));
+  await blocked.promise;
+  try {
+    expect(await app.viewer().next()).toMatchObject({ draft: "Final words" });
+  } finally {
+    release.resolve();
+  }
+  expect(await writer.next()).toMatchObject({ type: "finished" });
+  expect(await viewer.wait((e) => e.type !== "listeners")).toMatchObject({
+    type: "caption",
+    caption: { en: "Final words." },
+  });
 });

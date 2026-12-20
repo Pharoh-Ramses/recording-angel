@@ -1,0 +1,24 @@
+{
+  "expo": {
+    "name": "Recording Angel",
+    "slug": "recording-angel",
+    "scheme": "recordingangel",
+    "version": "1.0.0",
+    "icon": "../../assets/recording-angel.png",
+    "backgroundColor": "#FFFCF6",
+    "ios": { "supportsTablet": true, "bundleIdentifier": "org.recordingangel.listener" },
+    "android": { "package": "org.recordingangel.listener" },
+    "plugins": [
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Scan the host’s QR code to join a caption session.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ],
+      "expo-font",
+      "expo-image"
+    ]
+  }
+}

@@ -647,6 +647,8 @@ input.code::placeholder {
   content: "";
   display: inline-block;
   margin-inline-start: 0.2em;
+  /* The caret must not wrap onto a line of its own. */
+  margin-inline-end: calc(-0.2em - 2px);
   height: 0.95em;
   width: 2px;
   vertical-align: -0.08em;

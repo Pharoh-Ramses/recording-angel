@@ -5,12 +5,11 @@ import {
   type SessionEvent,
   type RecordingStart,
   type Language,
-  type LanguagePair,
 } from "@angel/protocol";
 import { readWav, type AudioProvider } from "./audio";
 import type { Rebuild } from "./batch";
 import { grokStream } from "./grok";
-import { failureReason } from "./grok-text";
+import { failureReason, type grokTranslator } from "./grok-text";
 import { HttpError } from "./http";
 import { startPosts, type PostFormatter } from "./posts";
 import { CAPTION_LIMIT, ENDED_RETENTION_MS, type Store, type StoredRoom } from "./store";
@@ -44,8 +43,7 @@ type Room = StoredRoom & {
   recording?: Connection & { release: () => Promise<void> };
   speech?: ReturnType<typeof grokStream>;
   disconnected?: ReturnType<typeof setTimeout>;
-  translations: Promise<unknown>;
-  pendingTranslations: number;
+  translations: ReturnType<typeof translationQueue>;
   translationGap: number;
   translation: AbortController;
   demoTimer?: ReturnType<typeof setTimeout>;
@@ -56,7 +54,7 @@ type Streaming = {
   key: string;
   keyterms?: string[];
   url?: string;
-  translate: (text: string, pair: LanguagePair, signal: AbortSignal, context?: string) => Promise<string>;
+  translate: ReturnType<typeof grokTranslator>;
   rebuild: Rebuild;
 };
 
@@ -102,10 +100,13 @@ export async function createRooms(mode: Mode, now: () => number) {
     for (const peer of room.peers) peer.send(event);
   }
 
-  function addCaption(room: Room, caption: Caption) {
+  function addCaption(room: Room, caption: Caption, draft?: string) {
     room.captions.push(caption);
     if (room.captions.length > CAPTION_LIMIT) room.captions.shift();
-    publish(room, { type: "caption", caption });
+    publish(room, { type: "caption", caption, draft });
+    if ((room.session.stream || room.session.demo) && room.activity.draft !== draft) {
+      activity(room, { draft, transcribing: !!draft });
+    }
   }
 
   function activity(room: Room, change: Room["activity"]) {
@@ -118,7 +119,13 @@ export async function createRooms(mode: Mode, now: () => number) {
     if (room.activity.warning !== warning) activity(room, { warning });
   }
 
-  async function saveCaption(room: Room, store: Store, phase: AbortSignal, text: Omit<Caption, "id"> | null) {
+  async function saveCaption(
+    room: Room,
+    store: Store,
+    phase: AbortSignal,
+    text: Omit<Caption, "id"> | null,
+    draft?: string,
+  ) {
     assertLive(room, phase);
     const expiresAt = expireAt(room.session, now());
     const caption = text && { ...text, id: (room.captions.at(-1)?.id ?? 0) + 1 };
@@ -127,7 +134,7 @@ export async function createRooms(mode: Mode, now: () => number) {
         throw new HttpError(409, "Session is no longer live.");
       }
     });
-    if (caption) addCaption(room, caption);
+    if (caption) addCaption(room, caption, draft);
     return caption;
   }
 
@@ -141,27 +148,33 @@ export async function createRooms(mode: Mode, now: () => number) {
         room.translationGap = Math.max(room.translationGap, caption.id);
         updateWarning(room);
       }
-      if (room.pendingTranslations >= 12) return missed();
-      room.pendingTranslations++;
-      void queue(room, "translations", async () => {
+      if (room.translations.size >= 12) return missed();
+      room.translations.push(async () => {
         try {
           if (signal.aborted) return;
           const timeout = AbortSignal.any([signal, AbortSignal.timeout(12_000)]);
-          const result = await options.translate(caption[source]!, room.session, timeout, context);
+          const result = await options.translate(caption[source]!, room.session, timeout, context, (text) => {
+            if (phase.aborted || timeout.aborted || !room.captions.includes(caption)) return;
+            caption.translationDraft = text;
+            publish(room, { type: "caption", caption });
+          });
           timeout.throwIfAborted();
           await store.translateCaption(code, caption.id, result);
           if (signal.aborted || !room.captions.includes(caption)) return;
+          delete caption.translationDraft;
           caption[target] = result;
           publish(room, { type: "caption", caption });
           if (caption.id > room.translationGap) room.translationGap = 0;
           updateWarning(room);
         } catch (error) {
           if (!signal.aborted) {
+            if (caption.translationDraft && room.captions.includes(caption)) {
+              delete caption.translationDraft;
+              publish(room, { type: "caption", caption });
+            }
             console.warn("Live translation failed", code, caption.id, failureReason(error));
             missed();
           }
-        } finally {
-          room.pendingTranslations--;
         }
       });
     }
@@ -180,16 +193,25 @@ export async function createRooms(mode: Mode, now: () => number) {
         }
         updateWarning(room, failed);
       },
-      commit(text) {
+      commit(text, remainder) {
         if (room.pendingAudio >= MAX_PENDING_AUDIO) return updateWarning(room, true);
         room.pendingAudio++;
         void queue(room, "mutations", async () => {
           try {
             const context = captionBody(room.captions.slice(-3), source, () => false).slice(-600);
-            const caption = await saveCaption(room, store, phase, { [source]: text, [target]: "" });
+            const caption = await saveCaption(
+              room,
+              store,
+              phase,
+              { [source]: text, [target]: "" },
+              remainder || undefined,
+            );
             if (caption && !phase.aborted) translate(caption, context);
           } catch {
-            if (!phase.aborted) updateWarning(room, true);
+            if (!phase.aborted) {
+              activity(room, { draft: remainder || undefined, transcribing: !!remainder });
+              updateWarning(room, true);
+            }
           } finally {
             room.pendingAudio--;
           }
@@ -205,15 +227,49 @@ export async function createRooms(mode: Mode, now: () => number) {
     if (room.activity.draft) activity(room, { draft: undefined, transcribing: false });
   }
 
-  function scheduleDemo(room: Room, delay = 400) {
+  function finishDemoLine(room: Room) {
+    const caption = room.captions.at(-1);
+    const { target } = room.session;
+    if (!caption || caption[target]) return;
+    delete caption.translationDraft;
+    caption[target] = DEMO_CAPTIONS[(caption.id - 1) % DEMO_CAPTIONS.length]![target];
+    publish(room, { type: "caption", caption });
+  }
+
+  // Start a rehearsal with a full pair, then replay the same draft, source,
+  // preview and final events a listener gets from a live microphone.
+  function scheduleDemo(room: Room, stage: "start" | "draft" | "source" | "preview" | "final" = "start") {
+    const delays = { start: 400, draft: 900, source: 1050, preview: 350, final: 700 };
     room.demoTimer = setTimeout(() => {
       if (stopped || room.session.status !== "live" || now() >= room.expiresAt) return;
-      const id = (room.captions.at(-1)?.id ?? 0) + 1;
+      const last = room.captions.at(-1);
+      const id = (last?.id ?? 0) + 1;
       const { source, target } = room.session;
       const sample = DEMO_CAPTIONS[(id - 1) % DEMO_CAPTIONS.length]!;
-      addCaption(room, { id, [source]: sample[source], [target]: sample[target] });
-      scheduleDemo(room, 3000);
-    }, delay);
+      switch (stage) {
+        case "start":
+          addCaption(room, { id, [source]: sample[source], [target]: sample[target] });
+          return scheduleDemo(room, "draft");
+        case "draft":
+          activity(room, { draft: demoPrefix(sample[source], source), transcribing: true });
+          return scheduleDemo(room, "source");
+        case "source":
+          addCaption(room, { id, [source]: sample[source], [target]: "" });
+          return scheduleDemo(room, "preview");
+        case "preview":
+          if (last) {
+            last.translationDraft = demoPrefix(
+              DEMO_CAPTIONS[(last.id - 1) % DEMO_CAPTIONS.length]![target],
+              target,
+            );
+            publish(room, { type: "caption", caption: last });
+          }
+          return scheduleDemo(room, "final");
+        case "final":
+          finishDemoLine(room);
+          return scheduleDemo(room, "draft");
+      }
+    }, delays[stage]);
   }
 
   async function persistDeadline(room: Room, expiresAt: number, write: () => Promise<void>) {
@@ -240,7 +296,9 @@ export async function createRooms(mode: Mode, now: () => number) {
     else
       await persistDeadline(room, expiresAt, () => mode.store.status(room.session.code, status, expiresAt));
 
+    if (mode.demo) finishDemoLine(room);
     room.phase.abort();
+    for (const caption of room.captions) delete caption.translationDraft;
     stopSpeech(room);
     room.activity = {};
     clearTimeout(room.demoTimer);
@@ -502,11 +560,13 @@ export async function createRooms(mode: Mode, now: () => number) {
         async finish() {
           try {
             await room.mutations;
-            await room.speech?.finish();
-            stopSpeech(room);
+            const speech = room.speech;
+            await speech?.finish();
+            // Keep the draft visible while the final source write is in flight.
             await room.mutations;
-            if (room.pendingTranslations && !phase.aborted)
-              await Promise.race([room.translations, Bun.sleep(4000)]);
+            if (room.speech === speech) stopSpeech(room);
+            if (room.translations.size && !phase.aborted)
+              await Promise.race([room.translations.finish(), Bun.sleep(4000)]);
             return file.offset;
           } finally {
             await close();
@@ -585,14 +645,37 @@ function runtimeRoom(stored: StoredRoom): Room {
     uploads: Promise.resolve(),
     pendingAudio: 0,
     activity: {},
-    translations: Promise.resolve(),
-    pendingTranslations: 0,
+    translations: translationQueue(),
     translationGap: 0,
     translation: new AbortController(),
   };
 }
 
-function queue<T>(room: Room, key: "mutations" | "uploads" | "translations", operation: () => Promise<T>) {
+// Context comes from confirmed source captions, so a slow request needn't block the next one.
+function translationQueue() {
+  const waiting: (() => Promise<void>)[] = [];
+  const active = new Set<Promise<void>>();
+  return {
+    get size() {
+      return waiting.length + active.size;
+    },
+    push(job: () => Promise<void>) {
+      waiting.push(job);
+      if (active.size >= 2) return;
+      const worker = Promise.resolve().then(async () => {
+        try {
+          while (waiting.length) await waiting.shift()!();
+        } finally {
+          active.delete(worker);
+        }
+      });
+      active.add(worker);
+    },
+    finish: () => Promise.all(active),
+  };
+}
+
+function queue<T>(room: Room, key: "mutations" | "uploads", operation: () => Promise<T>) {
   const result = room[key].then(operation);
   room[key] = result.catch(() => {});
   return result;
@@ -600,6 +683,12 @@ function queue<T>(room: Room, key: "mutations" | "uploads" | "translations", ope
 
 function logFailure() {
   console.error("Room operation failed.");
+}
+
+function demoPrefix(text: string, language: Language) {
+  const words = new Intl.Segmenter(language, { granularity: "word" }).segment(text);
+  const middle = words.containing(Math.floor(text.length / 2));
+  return text.slice(0, middle?.index || text.length).trimEnd();
 }
 
 const DEMO_CAPTIONS = [

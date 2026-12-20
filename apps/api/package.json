@@ -12,7 +12,8 @@
   "dependencies": {
     "@angel/protocol": "workspace:*",
     "@clerk/backend": "^3.39.0",
-    "@libsql/client": "^0.18.0"
+    "@libsql/client": "^0.18.0",
+    "eventsource-parser": "^3.0.6"
   },
   "devDependencies": {
     "@anomaly/tear": "^0.3.1",

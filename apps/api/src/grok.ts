@@ -5,7 +5,7 @@ const BunSocket = WebSocket as typeof WebSocket &
 
 type Speech = {
   draft: (text: string) => void;
-  commit: (text: string) => void;
+  commit: (text: string, remainder: string) => void;
   warning: (failed: boolean) => void;
 };
 
@@ -30,38 +30,91 @@ function normalized(text: string) {
   return text.toLowerCase().replace(/[\s\p{P}]/gu, "");
 }
 
+type Word = { text: string; start: number; end: number };
+
 function phrases(language: Language, speech: Speech) {
   const space = language === "zh" || language === "ja" ? "" : " ";
   let locked = "";
   let interim = "";
+  let committed = "";
+  let utteranceStart = 0;
+  let committedUntil: number | undefined;
+  let chunkEnd: number | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let revision: ReturnType<typeof setTimeout> | undefined;
+  let shown = "";
 
   function display() {
-    speech.draft([locked, interim].filter(Boolean).join(space));
+    clearTimeout(revision);
+    revision = undefined;
+    shown = [locked, interim].filter(Boolean).join(space);
+    speech.draft(shown);
   }
 
   function flush() {
     clearTimeout(timer);
-    if (locked) speech.commit(locked);
+    clearTimeout(revision);
+    revision = undefined;
+    if (!locked) return display();
+    committed += normalized(locked);
+    committedUntil = chunkEnd;
+    shown = interim;
+    speech.commit(locked, interim);
     locked = "";
-    display();
   }
 
   return {
     preview(text: string) {
       interim = text;
-      display();
+      // Send extensions immediately. Give a transient backtrack one short window
+      // to recover without erasing the reader's current line.
+      if ([locked, text].filter(Boolean).join(space).startsWith(shown)) return display();
+      revision ??= setTimeout(display, 120);
     },
-    confirm(part: string, end: boolean) {
-      interim = end ? "" : (suffix(interim, normalized(part)) ?? "");
+    chunk(part: string, words?: Word[]) {
+      if (!part) return;
+      chunkEnd = words?.at(-1)?.end;
+      interim = suffix(interim, normalized(part)) ?? "";
       const continuation = !!locked;
       locked = [locked, part].filter(Boolean).join(space);
-      if (end || continuation || /[.!?。！？؟।][”’"')\]]*$/u.test(part)) return flush();
+      if (continuation || /[.!?。！？؟।][”’"')\]]*$/u.test(part)) return flush();
       display();
-      if (locked) timer = setTimeout(flush, 5000);
+      // Allow a nearby utterance final to supply punctuation and complete the
+      // thought, without waiting for another multi-second chunk of speech.
+      timer = setTimeout(flush, 650);
     },
-    stop() {
+    end(text: string, words?: Word[], wholeSession = false) {
+      interim = "";
+      const prefix = wholeSession ? committed : committed.slice(utteranceStart);
+      // A stitched final replaces any buffered chunk. Never replay an entire
+      // meeting when a provider revision no longer matches the saved prefix.
+      let rest = suffix(text, prefix);
+      if (rest === undefined && committedUntil !== undefined && words?.length) {
+        // Formatting can change "twenty" to "20". Keep words past the last
+        // confirmed audio boundary if text alignment fails.
+        const boundary = committedUntil;
+        rest = words
+          .filter((word) => word.start >= boundary)
+          .map((word) => word.text)
+          .join(space);
+      }
+      if (rest) {
+        chunkEnd = words?.at(-1)?.end;
+        locked = rest;
+      }
+      flush();
+      utteranceStart = committed.length;
+    },
+    reset() {
       clearTimeout(timer);
+      clearTimeout(revision);
+      revision = undefined;
+      committed = locked = interim = shown = "";
+      committedUntil = chunkEnd = undefined;
+      utteranceStart = 0;
+    },
+    get length() {
+      return committed.length;
     },
   };
 }
@@ -89,14 +142,15 @@ export function grokStream(
   }
 
   function close() {
-    line.stop();
+    line.reset();
     disconnect();
     backlog.length = 0;
     finish?.();
   }
 
   function failed() {
-    line.confirm("", true);
+    line.end("");
+    line.reset();
     speech.warning(true);
     if (finish) return close();
     disconnect();
@@ -115,13 +169,11 @@ export function grokStream(
       url.searchParams.set("language", language);
       url.searchParams.set("encoding", "pcm");
       url.searchParams.set("interim_results", "true");
-      url.searchParams.set("endpointing", "500");
+      url.searchParams.set("endpointing", "400");
       for (const term of options.keyterms ?? []) url.searchParams.append("keyterm", term);
       const ws = new BunSocket(url, { headers: { Authorization: `Bearer ${options.key}` } });
       socket = ws;
       timer = setTimeout(failed, 8000);
-      let committed = "";
-      let start = 0;
       ws.onerror = ws.onclose = () => {
         if (socket === ws) failed();
       };
@@ -141,12 +193,7 @@ export function grokStream(
           }
           if (!ready || event.type === "error") return failed();
           if (event.type === "transcript.done") {
-            if (typeof event.text === "string") {
-              const text = event.text.trim();
-              line.confirm(suffix(text, committed) ?? text, true);
-            } else {
-              line.confirm("", true);
-            }
+            line.end(typeof event.text === "string" ? event.text.trim() : "", event.words, true);
             return finish ? close() : failed();
           }
           if (event.type !== "transcript.partial") return;
@@ -155,13 +202,9 @@ export function grokStream(
           speech.warning(false);
           const text = event.text.trim();
           if (!event.is_final) return line.preview(text);
-          const part = event.speech_final ? (suffix(text, committed.slice(start)) ?? text) : text;
-          line.confirm(part, event.speech_final === true);
-          if (part) {
-            committed += normalized(part);
-            if (committed.length > 1_000_000) return failed();
-          }
-          if (event.speech_final) start = committed.length;
+          if (event.speech_final) line.end(text, event.words);
+          else line.chunk(text, event.words);
+          if (line.length > 1_000_000) return failed();
         } catch {
           failed();
         }

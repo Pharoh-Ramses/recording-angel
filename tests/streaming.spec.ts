@@ -303,3 +303,155 @@ test("bilingual readers see Japanese words appear in place without adding spaces
   await expect(page.getByText("2人が視聴中")).toBeVisible();
   await expect(translated).toHaveText(caption.ja);
 });
+
+test("source and translation previews update in place, with no rewind, duplicates or stale drafts", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 720 });
+  await page.clock.install({ time: new Date("2026-01-01T12:00:00Z") });
+  let send!: (event: unknown) => void;
+  await page.routeWebSocket("**/RECORDED/ws", (ws) => {
+    send = (event) => ws.send(JSON.stringify(event));
+    send({ type: "snapshot", session, listeners: 1, captions: [] });
+  });
+  await page.goto("/s/RECORDED");
+  await page.getByRole("button", { name: "Ambos idiomas" }).click();
+  await page.clock.pauseAt(new Date("2026-01-01T12:01:00Z"));
+  const log = page.getByRole("log");
+  const source = log.locator("p[lang=en]");
+  const target = log.locator("p[lang=es]");
+  send({ type: "status", status: "live", draft: "We are glad to see you here today" });
+  await expect(source).toHaveText("We");
+  const draft = await source.elementHandle();
+  await page.clock.runFor(320);
+  await expect(source).toHaveText("We are glad to see you here today");
+  const line = { id: 1, en: "We are glad to see you", es: "" };
+  send({ type: "caption", caption: line, draft: "here today" });
+  await expect(source).toHaveText([line.en, "here today"]);
+  expect(await draft!.evaluate((p) => p.isConnected && p.textContent)).toBe(line.en);
+  const preview = (translationDraft: string) =>
+    send({ type: "caption", caption: { ...line, translationDraft } });
+  preview("Nos alegra");
+  await expect(target).toHaveText("Nos");
+  const translated = await target.elementHandle();
+  await page.clock.runFor(100);
+  await expect(target).toHaveText("Nos alegra");
+  preview("Nos alegra mucho poder verles");
+  await expect(target).toHaveText("Nos alegra mucho");
+  await expect(target).toHaveAttribute("aria-busy", "true");
+  const es = "Nos alegra mucho poder verles a todos.";
+  send({ type: "caption", caption: { ...line, es } });
+  await expect(target).toHaveText(/^Nos alegra mucho poder/);
+  await page.clock.runFor(320);
+  await expect(target).toHaveText(es);
+  await expect(target).toHaveAttribute("aria-busy", "false");
+  expect(await translated!.evaluate((p) => p.isConnected && p.textContent)).toBe(es);
+  await expect(source).toHaveText([line.en, "here today"]);
+
+  const second = { id: 2, en: "here today.", es: "" };
+  send({ type: "caption", caption: second });
+  send({ type: "caption", caption: { ...second, translationDraft: "aquí" } });
+  await expect(target).toHaveText([es, "aquí"]);
+  send({ type: "caption", caption: second });
+  await expect(target).toHaveText([es]);
+  send({ type: "caption", caption: { ...second, translationDraft: "aquí" } });
+  await expect(target).toHaveCount(2);
+  send({ type: "status", status: "paused" });
+  send({ type: "status", status: "live" });
+  await expect(target).toHaveText([es]);
+});
+
+test("a translation-only viewer sees a snapshot preview immediately and loses it on disconnect", async ({
+  page,
+}) => {
+  let disconnect!: () => void;
+  const line = { id: 1, en: "Good morning.", es: "", translationDraft: "¡Buenos días" };
+  await page.routeWebSocket("**/RECORDED/ws", (ws) => {
+    disconnect = () => void ws.close({ code: 4001 });
+    ws.send(JSON.stringify({ type: "snapshot", session, listeners: 1, captions: [line] }));
+  });
+  await page.goto("/s/RECORDED");
+  const log = page.getByRole("log");
+  await expect(log.locator("p[lang]")).toHaveText([line.translationDraft]);
+  await expect(log.locator(".waiting")).toHaveCount(0);
+  disconnect();
+  await expect(log.locator("p[lang]")).toHaveCount(0);
+});
+
+test("following eases a new line, respects a reader scrolling away and snaps for reduced motion", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.install({ time: new Date("2026-01-01T12:00:00Z") });
+  let send!: (event: unknown) => void;
+  const lines = Array.from({ length: 20 }, (_, index) => ({
+    id: index + 1,
+    en: "Line",
+    es: "Línea " + index,
+  }));
+  await page.routeWebSocket("**/RECORDED/ws", (ws) => {
+    send = (event) => ws.send(JSON.stringify(event));
+    send({ type: "snapshot", session, listeners: 1, captions: lines });
+  });
+  await page.goto("/s/RECORDED");
+  const log = page.getByRole("log");
+  const gap = () => log.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop);
+  const append = async (id: number) => {
+    const es = "Línea" + id;
+    send({ type: "caption", caption: { id, en: "Line", es } });
+    await expect(log.locator("p[lang]").last()).toHaveText(es);
+  };
+  await expect(log.getByText("Línea 19")).toBeInViewport();
+  await page.clock.pauseAt(new Date("2026-01-01T12:01:00Z"));
+  await append(21);
+  const initial = await gap();
+  expect(initial).toBeGreaterThan(30);
+  await page.clock.runFor(48);
+  expect(await gap()).toBeGreaterThan(0);
+  expect(await gap()).toBeLessThan(initial);
+  await page.clock.runFor(112);
+  expect(await gap()).toBeLessThan(2);
+  await append(22);
+  await page.clock.runFor(32);
+  const position = await log.evaluate((node) => (node.scrollTop -= 180));
+  await page.clock.runFor(250);
+  expect(await log.evaluate((node) => node.scrollTop)).toBeCloseTo(position, 0);
+  const jump = page.getByRole("button", { name: "Ir al final" });
+  await expect(jump).toBeVisible();
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await jump.click();
+  await append(23);
+  expect(await gap()).toBeLessThan(2);
+});
+
+test("ending mid-preview saves the final rehearsal translation even when the socket trails the reply", async ({
+  page,
+}) => {
+  const meeting = { ...session, demo: true, stream: undefined };
+  let send!: (event: unknown) => void;
+  const first = { id: 1, en: "Welcome.", es: "Bienvenidos." };
+  const next = { id: 2, en: "Thanks everyone.", es: "" };
+  await page.route("**/sessions", (route) => route.fulfill({ json: meeting }));
+  await page.routeWebSocket("**/RECORDED/ws?host=1", (ws) => {
+    send = (event) => ws.send(JSON.stringify(event));
+    send({
+      type: "snapshot",
+      session: meeting,
+      listeners: 0,
+      captions: [first, { ...next, translationDraft: "Gracias" }],
+    });
+  });
+  await page.route("**/RECORDED/end", (route) => route.fulfill({ json: { ...meeting, status: "ended" } }));
+  await page.goto("/");
+  await page.getByRole("button", { name: "Start a session" }).click();
+  await page.getByRole("button", { name: "Start demo" }).click();
+  await expect(page.getByRole("log")).toContainText("Gracias");
+  await page.getByRole("button", { name: "End session" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "End session" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  send({ type: "caption", caption: { ...next, es: "Gracias a todos." } });
+  send({ type: "status", status: "ended" });
+  await page.getByRole("link", { name: "View transcript" }).click();
+  await page.getByLabel("Transcript language").selectOption("es");
+  await expect(page.locator(".article-body")).toContainText("Bienvenidos. Gracias a todos.");
+});

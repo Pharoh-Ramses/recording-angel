@@ -129,7 +129,7 @@ test("a blank meeting can be translated, shared and edited without English or Sp
   await expect(source).toHaveValue("fr");
   await expect(target).toHaveValue("pt");
   await page.getByRole("button", { name: "Start demo" }).click();
-  await expect(page.getByRole("heading")).toHaveText(/^Meeting · /);
+  await expect(page.getByRole("heading", { level: 1, name: /^Meeting · / })).toBeVisible();
   await expect(page.getByText("0 listeners")).toBeVisible();
   await expect(page.getByText("Sample captions")).toBeInViewport();
   await expect(page.getByRole("log")).toContainText("Bienvenue");
