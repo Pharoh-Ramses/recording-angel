@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { event, sessionCode, type Caption, type SessionEvent } from "@angel/protocol";
+import { event, listenerStream, sessionCode, type Caption, type SessionEvent } from "@angel/protocol";
 import { socketUrl } from "./api";
 import { queueWords } from "./caption-stream";
 
@@ -22,20 +22,24 @@ function addCaption(
   if (index < 0 && captions.length && caption.id < captions[captions.length - 1].id) return room;
   const prior = captions[index];
   const { target } = session;
+  // A final filling an old gap after a pause belongs to history. It should
+  // never type itself back in above a more recent translation.
+  const historical =
+    index >= 0 && captions.some((line, i) => i > index && (line[target] || line.translationDraft));
   const translation = caption[target] || caption.translationDraft;
   const previous = prior?.[target] || prior?.translationDraft;
-  let reveals =
-    received !== undefined && session.status === "live"
-      ? queueWords(
-          room.reveals,
-          caption.id,
-          translation,
-          previous,
-          target,
-          received,
-          !!(caption.translationDraft || prior?.translationDraft),
-        )
-      : undefined;
+  let reveals = room.reveals;
+  if (received !== undefined && session.status === "live" && !historical) {
+    reveals = queueWords(
+      room.reveals,
+      caption.id,
+      translation,
+      previous,
+      target,
+      received,
+      !!(caption.translationDraft || prior?.translationDraft),
+    );
+  }
   if (index >= 0) {
     const updated = captions.slice();
     updated[index] = caption;
@@ -77,10 +81,9 @@ export function useRoom(code: string, host = false) {
     function connect() {
       const url = socketUrl(code, "ws");
       if (host) url.searchParams.set("host", "1");
+      const order = host ? undefined : listenerStream();
       socket = new WebSocket(url);
-      socket.onmessage = ({ data }) => {
-        if (stopped) return;
-        const message = event.parse(JSON.parse(data));
+      function receive(message: SessionEvent) {
         if (message.type === "snapshot") {
           attempt = 0;
           setConnection("online");
@@ -121,6 +124,12 @@ export function useRoom(code: string, host = false) {
             }
           });
         }
+      }
+
+      socket.onmessage = ({ data }) => {
+        if (stopped) return;
+        const message = event.parse(JSON.parse(data));
+        for (const update of order ? order(message) : [message]) receive(update);
         if (stopped) socket.close();
       };
       socket.onclose = ({ code }) => {

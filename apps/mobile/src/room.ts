@@ -1,4 +1,4 @@
-import { event, type Caption, type SessionEvent } from "@angel/protocol";
+import { event, listenerStream, type Caption, type SessionEvent } from "@angel/protocol";
 
 export type Room = Extract<SessionEvent, { type: "snapshot" }>;
 export type Connection = "connecting" | "online" | "retrying" | "missing";
@@ -57,7 +57,12 @@ export function updateRoom(room: Room | undefined, message: SessionEvent): Room 
 
 // One socket per foreground reader. Retired sockets may still deliver queued
 // messages and close callbacks after a manual retry or an app state transition.
-export function watchRoom(code: string, open: (code: string) => WebSocket, publish: (feed: Feed) => void) {
+export function watchRoom(
+  code: string,
+  open: (code: string) => WebSocket,
+  publish: (feed: Feed) => void,
+  host = false,
+) {
   let room: Room | undefined;
   let socket: WebSocket | undefined;
   let timer: ReturnType<typeof setTimeout>;
@@ -90,6 +95,7 @@ export function watchRoom(code: string, open: (code: string) => WebSocket, publi
       return;
     }
     let ready = false;
+    const order = host ? undefined : listenerStream();
     timer = setTimeout(lost, 10000);
     // Android registers the native socket only after the handshake. close()
     // during CONNECTING can be a no-op when a screen unmounts or retries.
@@ -112,7 +118,7 @@ export function watchRoom(code: string, open: (code: string) => WebSocket, publi
         attempt = 0;
       }
       if (!ready) return;
-      room = updateRoom(room, message);
+      for (const update of order ? order(message) : [message]) room = updateRoom(room, update);
       if (room?.session.status === "ended") {
         done = true;
         disconnect();

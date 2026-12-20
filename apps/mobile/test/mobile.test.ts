@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { event, sharedTranscript, type SessionEvent } from "@angel/protocol";
+import { CAPTION_LIMIT, event, sharedTranscript, type SessionEvent } from "@angel/protocol";
 import { parseInvite } from "../src/invite";
 import { previewSteps } from "../src/preview";
 import { updateRoom, watchRoom, type Feed, type Room } from "../src/room";
@@ -66,7 +66,7 @@ test("history is bounded and delayed translations cannot reinsert evicted rows",
   expect(updateRoom(room, { type: "caption", caption: { ...first, es: "late" } })).toBe(room);
 });
 
-function simulate() {
+function simulate(host = false) {
   const sockets: WebSocket[] = [];
   let feed: Feed = { connection: "connecting" };
   const watcher = watchRoom(
@@ -83,6 +83,7 @@ function simulate() {
     (next) => {
       feed = next;
     },
+    host,
   );
   const closed: WebSocket[] = [];
   return {
@@ -95,6 +96,27 @@ function simulate() {
     },
   };
 }
+
+test("the listener holds later translations through a retry while the recorder sees each result", () => {
+  const second = { id: 2, en: "Next", es: "Luego" };
+  const third = { id: 3, en: "We sing", es: "", translationDraft: "Cantamos" };
+  for (const host of [false, true]) {
+    const { send, read, watcher } = simulate(host);
+    send({ ...snapshot, captions: [first, second] });
+    send({ type: "caption", caption: { ...third, translationDraft: undefined }, draft: "together" });
+    send({ type: "caption", caption: third });
+    send({ type: "caption", caption: { ...first, translationDraft: "Gracias" } });
+    send({ type: "caption", caption: first });
+    expect(read().room!.captions.map((line) => line.es || line.translationDraft)).toEqual(
+      host ? [undefined, "Luego", "Cantamos"] : [undefined, undefined, undefined],
+    );
+    expect(read().room!.captions.map((line) => line.en)).toEqual([first.en, second.en, third.en]);
+    send({ type: "caption", caption: { ...first, translationFailed: true } });
+    expect(read().room!.captions).toEqual([{ ...first, translationFailed: true }, second, third]);
+    expect(read().room!.draft).toBe("together");
+    watcher.stop();
+  }
+});
 
 test("foreground resync retires stale sockets, drops drafts and honors a terminal status", () => {
   const { watcher, sockets, closed, read, send } = simulate();
@@ -118,6 +140,37 @@ test("foreground resync retires stale sockets, drops drafts and honors a termina
   watcher.reconnect();
   expect(read().room?.session.status).toBe("ended");
   expect(sockets.length).toBe(2);
+  watcher.stop();
+});
+
+test("pausing keeps completed translations and discards buffered previews before resuming", () => {
+  const { send, read, watcher } = simulate();
+  const second = { id: 2, en: "Next", es: "Luego" };
+  const third = { id: 3, en: "We sing", es: "" };
+  send({ ...snapshot, captions: [first, second, { ...third, translationDraft: "Cantamos" }] });
+  expect(read().room!.captions[1].es).toBe("");
+  send({ type: "status", status: "paused" });
+  expect(read().room!.captions).toEqual([first, second, third]);
+  send({ type: "status", status: "live" });
+  const fourth = { id: 4, en: "Today", es: "Hoy" };
+  send({ type: "caption", caption: fourth });
+  send({ type: "caption", caption: { ...first, es: "Gracias" } });
+  expect(read().room!.captions).toEqual([{ ...first, es: "Gracias" }, second, third, fourth]);
+  watcher.stop();
+});
+
+test("one stalled job can outlast many later results, but not the live caption window", () => {
+  const { send, read, watcher } = simulate();
+  send(snapshot);
+  for (let id = 2; id <= CAPTION_LIMIT; id++) {
+    send({ type: "caption", caption: { id, en: "Next", es: "Luego " + id } });
+  }
+  expect(read().room!.captions.every((line) => !line.es)).toBe(true);
+  send({ type: "caption", caption: { id: CAPTION_LIMIT + 1, en: "Last", es: "Fin" } });
+  const rows = read().room!.captions;
+  expect(rows[0]).toEqual({ ...first, translationFailed: true });
+  expect(rows[1].es).toBe("Luego 2");
+  expect(rows.at(-1)?.es).toBe("Fin");
   watcher.stop();
 });
 

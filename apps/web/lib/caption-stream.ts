@@ -8,7 +8,6 @@ type Reveal = {
   received: number;
   start: number;
   interval: number;
-  streaming: boolean;
 };
 const segmenters = new Map<Language, Intl.Segmenter>();
 
@@ -53,22 +52,23 @@ export function queueWords(
   if (text === previous) return queue;
   const old = queue.find((line) => line.id === id);
   let pending = queue.filter((line) => line.id !== id && finish(line) > now);
-  if (!text || (previous && !text.startsWith(previous))) return pending;
+  if (!text) return pending;
   const from = (old && visibleEnd(old, now)) ?? previous?.length ?? 0;
+  if (from && previous && !text.startsWith(previous)) return pending;
   const first = text.length - text.slice(from).trimStart().length;
   const ends = wordEnds(text, language).filter((end) => end > first);
   if (!ends.length) return pending;
 
-  // Full captions can arrive together. Limit the backlog and keep source and
-  // incremental updates independent of a slow or out-of-order translation.
+  // A preview of the next translation must wait for the previous line's
+  // last words too. Source speech always runs independently.
   let start = now;
-  if (!streaming) {
-    const last = pending.findLast((line) => !line.streaming);
+  if (id !== "draft") {
+    const last = pending.findLast((line) => line.id !== "draft");
     const delay = last ? finish(last) - now : 0;
     if (delay > 480) {
       const scale = 480 / delay;
       pending = pending.map((line) =>
-        line.streaming
+        line.id === "draft"
           ? line
           : {
               ...line,
@@ -81,7 +81,7 @@ export function queueWords(
     start += Math.min(delay, 480);
   }
   const interval = streaming ? Math.min(85, 320 / ends.length) : Math.min(150, 600 / ends.length);
-  return [...pending, { id, ends, received: now, start, interval, streaming }];
+  return [...pending, { id, ends, received: now, start, interval }];
 }
 
 export function useCaptionStream(queue?: Reveal[]) {

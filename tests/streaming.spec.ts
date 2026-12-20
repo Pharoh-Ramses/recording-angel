@@ -388,6 +388,83 @@ test("translations reveal one word at a time, without replaying history or hidin
   await expect(phrases).toHaveText([history.es, next.es, last.es, next.es]);
 });
 
+test("a listener finishes each translation before the next one starts, even when results race", async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date("2026-01-01T12:00:00Z") });
+  const first = { id: 1, en: "Every winter we gather", es: "" };
+  const second = { id: 2, en: "with our family.", es: "" };
+  const third = { id: 3, en: "We sing together.", es: "" };
+  let send!: (event: unknown) => void;
+  await page.routeWebSocket("**/RECORDED/ws", (ws) => {
+    send = (event) => ws.send(JSON.stringify(event));
+    send({
+      type: "snapshot",
+      session,
+      listeners: 1,
+      captions: [{ ...first, translationDraft: "Cada invierno" }, second],
+    });
+  });
+  await page.goto("/s/RECORDED");
+  const log = page.getByRole("log");
+  const target = log.locator("p[lang=es]");
+  await expect(target).toHaveText(["Cada invierno"]);
+  const original = await target.elementHandle();
+  await page.clock.pauseAt(new Date("2026-01-01T12:01:00Z"));
+  const caption = (line: typeof first & { translationDraft?: string }) =>
+    send({ type: "caption", caption: line });
+  caption({ ...second, translationDraft: "con todos" });
+  caption({ ...second, es: "con nuestra familia." });
+  caption(third);
+  caption({ ...third, translationDraft: "Cantamos juntos" });
+  send({ type: "listeners", listeners: 3 });
+  await expect(page.getByText("3 oyentes")).toBeVisible();
+  await page.clock.runFor(700);
+  await expect(target).toHaveText(["Cada invierno"]);
+
+  caption({ ...first, es: "Cada invierno nos reunimos" });
+  await expect(target).toHaveText(["Cada invierno nos"]);
+  await page.clock.runFor(200);
+  await expect(target).toHaveText(["Cada invierno nos reunimos", "con"]);
+  await page.clock.runFor(600);
+  await expect(target).toHaveText(["Cada invierno nos reunimos", "con nuestra familia.", "Cantamos juntos"]);
+  expect(await original!.evaluate((p) => p.isConnected && p.textContent)).toBe("Cada invierno nos reunimos");
+  await expect(log.locator(".translation.current")).toHaveText("Cantamos juntos");
+});
+
+test("a bilingual listener joining mid-translation keeps live speech and skips failed lines", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const first = { id: 1, en: "We gather.", es: "" };
+  const second = { id: 2, en: "We sing.", es: "Cantamos." };
+  const third = { id: 3, en: "We listen.", es: "" };
+  let send!: (event: unknown) => void;
+  await page.routeWebSocket("**/RECORDED/ws", (ws) => {
+    send = (event) => ws.send(JSON.stringify(event));
+    send({ type: "snapshot", session, listeners: 1, captions: [first, second] });
+  });
+  await page.goto("/s/RECORDED");
+  const log = page.getByRole("log");
+  const target = log.locator("p[lang=es]");
+  await expect(log).toContainText("Traduciendo");
+  await page.getByRole("button", { name: "Ambos idiomas" }).click();
+  send({ type: "caption", caption: third, draft: "Next" });
+  await expect(log.locator("p[lang=en]")).toHaveText([first.en, second.en, third.en, "Next"]);
+  await expect(target).toHaveCount(0);
+  send({ type: "caption", caption: { ...first, translationDraft: "Nos reunimos" } });
+  await expect(target).toHaveText(["Nos reunimos"]);
+  send({ type: "caption", caption: { ...first, translationFailed: true } });
+  await expect(target).toHaveText([second.es]);
+
+  send({ type: "caption", caption: { ...third, es: "Escuchamos." } });
+  send({ type: "caption", caption: { ...second, es: "Cantamos juntos." } });
+  send({ type: "caption", caption: { ...first, translationDraft: "Antiguo" } });
+  send({ type: "status", status: "live", draft: "Next week" });
+  await expect(log.locator("p[lang=en]").last()).toHaveText("Next week");
+  await expect(target).toHaveText([second.es, "Escuchamos."]);
+});
+
 test("reading position survives late translations, a rolling caption window and new drafts", async ({
   page,
 }) => {
@@ -400,7 +477,10 @@ test("reading position survives late translations, a rolling caption window and 
   }));
   await page.routeWebSocket("**/RECORDED/ws", (ws) => {
     send = (event) => ws.send(JSON.stringify(event));
-    send({ type: "snapshot", session, listeners: 1, captions });
+    // A pause releases completed translations even if an older job is still
+    // finishing. Its final can arrive after the speaker resumes.
+    send({ type: "snapshot", session: { ...session, status: "paused" }, listeners: 1, captions });
+    send({ type: "status", status: "live" });
   });
   await page.goto("/s/RECORDED");
   const log = page.getByRole("log");

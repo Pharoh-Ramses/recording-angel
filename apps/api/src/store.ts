@@ -1,4 +1,5 @@
 import {
+  CAPTION_LIMIT,
   caption as captionSchema,
   languagePair,
   type LanguagePair,
@@ -13,7 +14,7 @@ import {
 } from "@angel/protocol";
 import type { Client, Row } from "@libsql/client";
 
-export const CAPTION_LIMIT = 50;
+export { CAPTION_LIMIT };
 export const ENDED_RETENTION_MS = 60 * 60_000;
 const DAY_MS = 24 * 60 * 60_000;
 const DAILY_OWNER_REQUESTS = 1800;

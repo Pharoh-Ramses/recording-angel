@@ -185,7 +185,7 @@ export function grokTranslator(apiKey: string, baseUrl?: string) {
         },
         instructions:
           instructions +
-          " The input is JSON. Translate the entire value of the current field. Use the previous field only for context. Omit field names.",
+          " The input is JSON. Translate only the current field, in full. The previous field has already been captioned. Use it only to resolve meaning. Never restate, revise, or summarize earlier captions to complete a thought. If current continues a sentence, return just the continuation. Keep any repetition the speaker actually says in current. Omit field names.",
         input: JSON.stringify({ previous: context || undefined, current: text }),
       },
       signal,
