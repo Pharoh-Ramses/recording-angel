@@ -4,9 +4,17 @@ import type { Language } from "@angel/protocol";
 import { readerText } from "@/lib/reader-text";
 import { voiceLevel } from "@/lib/audio";
 
-export function ListenerCount({ count, language }: { count: number; language: Language }) {
+export function ListenerCount({
+  count,
+  language,
+  announce = true,
+}: {
+  count: number;
+  language: Language;
+  announce?: boolean;
+}) {
   return (
-    <span className="count" aria-live="polite" aria-atomic="true">
+    <span className="count" aria-live={announce ? "polite" : "off"} aria-atomic="true">
       <Users size={17} aria-hidden="true" />
       {readerText[language].listeners(count)}
     </span>
@@ -70,9 +78,7 @@ export function AudioActivity({
           />
         ))}
       </div>
-      <span className={transcribing ? "processing" : undefined} aria-live="polite">
-        {label}
-      </span>
+      <span className={transcribing ? "processing" : undefined}>{label}</span>
     </div>
   );
 }

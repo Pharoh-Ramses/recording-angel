@@ -1,8 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import jsQR from "jsqr";
 
-async function decodeQr(page: Page) {
-  const png = await page.getByRole("img", { name: "Scan to join" }).screenshot();
+async function decodeQr(page: Page, scope = page.getByRole("complementary")) {
+  const png = await scope.getByRole("img", { name: "Scan to join" }).screenshot();
   const { pixels, width, height } = await page.evaluate(async (data) => {
     const image = new Image();
     image.src = "data:image/png;base64," + data;
@@ -34,6 +34,15 @@ test("a host shares captions with a phone by QR and a second guest by code", asy
   expect(code).toMatch(/^[A-Z0-9]{8}$/);
   expect(link).toBe(new URL(`/s/${code}`, host.url()).href);
   expect((await host.locator(".share-code strong").innerText()).replace(" ", "")).toEqual(code);
+  await host.getByRole("button", { name: "Scan to join" }).click();
+  const projection = host.getByRole("dialog");
+  const projectedQr = projection.getByRole("img", { name: "Scan to join" });
+  await expect(projectedQr).toBeInViewport({ ratio: 1 });
+  expect(await projectedQr.evaluate((qr) => qr.getBoundingClientRect().height / innerHeight)).toBeGreaterThan(
+    0.7,
+  );
+  expect(await decodeQr(host, projection)).toBe(link);
+  await host.keyboard.press("Escape");
 
   const phone = await browser.newPage({ viewport: { width: 390, height: 844 } });
   await phone.goto(link);
@@ -136,7 +145,17 @@ test("a blank meeting can be translated, shared and edited without English or Sp
   await expect(page.getByRole("log")).toContainText("Boas-vindas");
   const guest = await browser.newPage({ viewport: { width: 320, height: 640 } });
   const url = await page.getByRole("link", { name: "Open listener view" }).getAttribute("href");
+  expect(await decodeQr(page)).toBe(url);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.getByRole("button", { name: "Copy code" }).click();
+  const feedback = page.getByRole("complementary").getByRole("status");
+  await expect(feedback).toHaveText("Code copied");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(url!.split("/").pop());
+  await page.getByRole("button", { name: "Copy link" }).click();
+  await expect(feedback).toHaveText("Link copied");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(url);
   await page.getByRole("button", { name: "Scan to join" }).click();
+  await expect(page.getByRole("dialog")).toContainText(new URL(url!).host);
   await guest.goto(url!);
   await expect(page.getByRole("dialog")).toContainText("1 listener");
   await expect(guest.getByText("1 ouvinte")).toBeVisible();
@@ -151,7 +170,9 @@ test("a blank meeting can be translated, shared and edited without English or Sp
   await guest.close();
   await expect(page.getByRole("dialog")).toContainText("0 listeners");
   await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Scan to join" })).toBeFocused();
   await page.getByRole("button", { name: "Pause" }).click();
+  await expect(page.getByText("Captions paused")).toBeVisible();
   await expect(page.locator(".waveform")).toHaveCount(0);
   await page.getByRole("button", { name: "Resume" }).click();
   await expect(page.locator(".waveform")).toBeVisible();

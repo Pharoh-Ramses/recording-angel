@@ -31,11 +31,37 @@ export function Status({
   );
 }
 
+// While following, cover the cut-off line at the top without moving the newest caption.
+function firstVisibleLine(log: HTMLElement) {
+  const top = log.getBoundingClientRect().top;
+  // Both columns stretch to the same height and use the same line spacing.
+  const paragraphs = log.querySelectorAll(".phrase > p:first-child");
+  let inset = 0;
+  for (let i = paragraphs.length - 1; i >= 0; i--) {
+    const paragraph = paragraphs[i];
+    const rect = paragraph.getBoundingClientRect();
+    if (rect.top >= top) {
+      inset = rect.top - top;
+      continue;
+    }
+    const visible = rect.bottom - top;
+    if (visible > 0) {
+      const lineHeight = parseFloat(getComputedStyle(paragraph).lineHeight);
+      // Avoid an orphaned word from just one column when there's room.
+      if (inset && inset < log.clientHeight / 5 && visible < 2 * lineHeight) return inset;
+      if (visible >= lineHeight) return visible % lineHeight;
+    }
+    break;
+  }
+  return inset;
+}
+
 const Phrase = memo(function Phrase({
   primary,
   target,
   source,
   translation,
+  placeholder,
   busy,
   current,
   draft,
@@ -44,6 +70,7 @@ const Phrase = memo(function Phrase({
   target: Language;
   source?: string;
   translation?: string;
+  placeholder?: string;
   busy: boolean;
   current: boolean;
   draft: boolean;
@@ -65,27 +92,43 @@ const Phrase = memo(function Phrase({
           {translation}
         </p>
       )}
+      {placeholder && (
+        <span className="translation-state" aria-busy={busy}>
+          {placeholder}
+        </span>
+      )}
     </div>
   );
 });
 
 export function Captions({
   room,
+  logRef,
+  label,
   language,
   paused,
   both,
   size,
+  host = false,
+  online = true,
+  warningText,
   locale = language,
 }: {
   room?: Room;
+  logRef?: React.RefObject<HTMLDivElement | null>;
+  label?: string;
   language: Language;
   paused: boolean;
   both: boolean;
-  size: number;
+  size?: number;
+  host?: boolean;
+  online?: boolean;
+  warningText?: React.ReactNode;
   locale?: Language;
 }) {
   const text = readerText[locale];
-  const ref = useRef<HTMLDivElement>(null);
+  const localRef = useRef<HTMLDivElement>(null);
+  const ref = logRef ?? localRef;
   const pinned = useRef({ top: 0, width: 0, height: 0 });
   const scroll = useRef<{ frame: number; target: number } | null>(null);
   const anchor = useRef<{ paragraph: Element; top: number } | null>(null);
@@ -93,13 +136,17 @@ export function Captions({
   const { captions, session, warning } = room ?? {};
   const primary = both && session ? session.source : language;
   const target = session?.target;
-  const live = !paused && session?.status === "live";
+  const live = online && !paused && session?.status === "live";
   const showTranslation = live && (both || language === target);
   const visible = useCaptionStream(live ? room?.reveals : undefined);
   const draft =
     live && primary === session.source ? room?.draft?.slice(0, visible.get("draft")).trimEnd() : undefined;
   const translating =
-    showTranslation && !warning && Boolean(room?.draft || captions?.at(-1)?.[session.target] === "");
+    !host &&
+    showTranslation &&
+    !warning &&
+    (room?.draft || captions?.some((line) => !line[session.target] && !line.translationFailed));
+  const missing = locale === "es" ? "Sin traducción" : "Translation unavailable";
 
   const current =
     target &&
@@ -109,10 +156,12 @@ export function Captions({
       if (!target) return null;
       const source = primary !== target ? item[primary] : undefined;
       const full = item[target];
-      const text = full || (showTranslation ? item.translationDraft : undefined);
+      const translated = full || (showTranslation ? item.translationDraft : undefined);
       const translation =
-        both || primary === target ? text?.slice(0, visible.get(item.id)).trimEnd() : undefined;
+        both || primary === target ? translated?.slice(0, visible.get(item.id)).trimEnd() : undefined;
       if (!source && !translation) return null;
+      const pending = live && !full && !item.translationFailed;
+      const placeholder = item.translationFailed ? missing : pending ? text.translating : "—";
       return (
         <Phrase
           key={item.id}
@@ -120,7 +169,8 @@ export function Captions({
           target={target}
           source={source}
           translation={translation}
-          busy={!!translation && translation !== full}
+          placeholder={host && !translation ? placeholder : undefined}
+          busy={pending || (!!translation && translation !== full)}
           current={live && item.id === current}
           draft={false}
         />
@@ -134,7 +184,8 @@ export function Captions({
         primary={primary}
         target={target}
         source={draft}
-        busy={false}
+        placeholder={host ? "…" : undefined}
+        busy
         current={false}
         draft
       />,
@@ -191,6 +242,10 @@ export function Captions({
       function move(top: number) {
         node.scrollTop = top;
         pinned.current = { top: node.scrollTop, width, height };
+        if (host && top === target) {
+          const inset = node.scrollTop > 0 ? firstVisibleLine(node) : 0;
+          node.parentElement?.style.setProperty("--caption-inset", `${inset}px`);
+        }
       }
       // Ease a newly wrapped line. Snap on joins, resizes and large jumps.
       if (
@@ -224,7 +279,7 @@ export function Captions({
   }
 
   useLayoutEffect(() => {
-    if (ref.current) restorePosition(ref.current, true);
+    if (ref.current) restorePosition(ref.current, !host);
   }, [following, captions, draft, warning, language, both, size, visible, showTranslation]);
 
   useLayoutEffect(() => {
@@ -242,16 +297,17 @@ export function Captions({
     <>
       {warning && (
         <p role="alert" className="caption-warning">
-          {text[warning]}
+          {warningText ?? text[warning]}
         </p>
       )}
-      <div className="feed">
+      <div className="feed" data-following={following}>
         <div
           className="captions"
           style={{ fontSize: size }}
           ref={ref}
           role="log"
-          aria-live="polite"
+          aria-label={label}
+          aria-live={host ? "off" : "polite"}
           aria-relevant="additions text"
           tabIndex={0}
           onScroll={(e) => trackPosition(e.currentTarget)}
@@ -263,14 +319,20 @@ export function Captions({
             </div>
           )}
           {lines}
-          {!waiting && showTranslation && (
+          {!host && !waiting && showTranslation && (
             <p className="translation-progress" aria-live="off">
               {translating && text.translating}
             </p>
           )}
         </div>
         {!following && (
-          <button className="primary jump compact" onClick={() => setFollowing(true)}>
+          <button
+            className="primary jump compact"
+            onClick={() => {
+              setFollowing(true);
+              ref.current?.focus({ preventScroll: true });
+            }}
+          >
             <ArrowDown />
             {text.latest}
           </button>

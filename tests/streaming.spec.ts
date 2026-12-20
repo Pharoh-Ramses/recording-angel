@@ -58,6 +58,164 @@ test("a phone shows drafts only in the source language and keeps late translatio
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 });
 
+test("the studio shows drafts immediately and pairs late, revised and missing translations with their source", async ({
+  page,
+}) => {
+  const meeting = { ...session, demo: true, stream: undefined };
+  let send!: (event: unknown) => void;
+  await page.clock.install({ time: new Date("2026-01-01T12:00:00Z") });
+  await page.route("**/sessions", (route) => route.fulfill({ json: meeting }));
+  await page.routeWebSocket("**/RECORDED/ws?host=1", (ws) => {
+    send = (event) => ws.send(JSON.stringify(event));
+    send({ type: "snapshot", session: meeting, listeners: 0, captions: [] });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Start a session" }).click();
+  await page.getByRole("button", { name: "Start demo" }).click();
+  const log = page.getByRole("log", { name: "Session captions" });
+  await expect(log.getByText("Waiting for the first words…")).toBeVisible();
+  await page.clock.pauseAt(new Date("2026-01-01T12:01:00Z"));
+  const first = { id: 1, en: "Every winter we gather", es: "" };
+  const second = { id: 2, en: "with our whole family.", es: "" };
+  const draft = "Today we have some wonderful news";
+  const source = log.locator("p[lang=en]");
+  send({ type: "status", status: "live", draft: first.en + " with" });
+  // No timers or animation frames should be needed to read the full update.
+  await expect(source).toHaveText(first.en + " with");
+  const original = await source.elementHandle();
+  send({ type: "caption", caption: first, draft: second.en });
+  send({ type: "caption", caption: second, draft });
+  await expect(source).toHaveText([first.en, second.en, draft]);
+  expect(await original!.evaluate((p) => p.isConnected && p.textContent)).toBe(first.en);
+  await expect(log.getByText("Translating…", { exact: true })).toHaveCount(2);
+  const es = "con toda nuestra familia.";
+  send({ type: "caption", caption: { ...second, es } });
+  await expect(log.getByText(es)).toHaveAttribute("aria-busy", "false");
+  send({ type: "caption", caption: { ...first, translationDraft: "Cada invierno" } });
+  await expect(log.getByText("Cada invierno")).toHaveAttribute("aria-busy", "true");
+  const longer = "Todos los inviernos nos reunimos para celebrar las fiestas";
+  send({ type: "caption", caption: { ...first, es: longer } });
+  await expect(log.getByText(longer)).toHaveAttribute("aria-busy", "false");
+  await expect(source).toHaveText([first.en, second.en, draft]);
+  const checkColumns = async () => {
+    for (const [enText, esText] of [
+      [first.en, longer],
+      [second.en, es],
+    ]) {
+      const left = await log.getByText(enText).boundingBox();
+      const right = await log.getByText(esText).boundingBox();
+      expect(left!.x + left!.width).toBeLessThan(right!.x);
+      expect(left!.y).toBeCloseTo(right!.y, 0);
+    }
+    await expect(log.getByText(draft)).toBeInViewport({ ratio: 1 });
+    expect(await log.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
+  };
+  await checkColumns();
+  await page.setViewportSize({ width: 320, height: 640 });
+  await checkColumns();
+  const third = { id: 3, en: draft, es: "" };
+  send({ type: "caption", caption: third, draft: "Please listen" });
+  send({ type: "caption", caption: { ...third, translationFailed: true } });
+  await expect(log.getByText("Translation unavailable")).toBeVisible();
+  await expect(log.getByText("Translating…")).toHaveCount(0);
+  await expect(source.last()).toHaveText("Please listen");
+  send({ type: "status", status: "paused" });
+  await expect(source).toHaveText([first.en, second.en, third.en]);
+  await expect(log.getByText("Translation unavailable")).toBeVisible();
+});
+
+test("the studio follows the latest captions across resizes unless the host is reading history", async ({
+  page,
+}) => {
+  const meeting = {
+    ...session,
+    title: "Sunday gathering with the families of our local community",
+    demo: true,
+    stream: undefined,
+  };
+  const captions = Array.from({ length: 20 }, (_, i) => ({
+    id: i + 1,
+    en: `This is sentence number ${i + 1} in the live meeting.`,
+    es: `Esta es la frase número ${i + 1} de la reunión en vivo.`,
+  }));
+  await page.route("**/sessions", (route) => route.fulfill({ json: meeting }));
+  await page.routeWebSocket("**/RECORDED/ws?host=1", (ws) => {
+    ws.send(JSON.stringify({ type: "snapshot", session: meeting, listeners: 1, captions }));
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Start a session" }).click();
+  await page.getByRole("button", { name: "Start demo" }).click();
+  const log = page.getByRole("log", { name: "Session captions" });
+  const latest = log.getByText(captions[19].es);
+  await expect(log).toHaveAttribute("aria-live", "off");
+  await expect(page.getByText("1 listener", { exact: true })).toHaveAttribute("aria-live", "off");
+  await expect(latest).toBeInViewport({ ratio: 1 });
+  const share = page.getByRole("complementary");
+  const qrBox = await share.getByRole("img", { name: "Scan to join" }).boundingBox();
+  const joinBox = await share.getByText(/Join at/).boundingBox();
+  expect(qrBox!.y + qrBox!.height).toBeLessThan(joinBox!.y);
+  // A warning can disappear just before rotation. The taller log clamps scrollTop,
+  // then the narrower viewport reflows the text before that scroll event arrives.
+  await log.evaluate((node) => {
+    node.style.top = "-24px";
+    void node.scrollTop;
+    node.style.removeProperty("top");
+    node.style.bottom = "120px";
+    node.dispatchEvent(new Event("scroll"));
+  });
+  await expect(latest).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("button", { name: "Jump to latest" })).toBeHidden();
+  await log.evaluate((node) => node.style.removeProperty("bottom"));
+  await page.setViewportSize({ width: 320, height: 640 });
+  const title = page.getByRole("heading", { name: meeting.title });
+  const fullTitle = page.getByRole("button", { name: "Full session title" });
+  await expect(fullTitle).toHaveAttribute("aria-expanded", "false");
+  const folded = await title.evaluate((node) => node.clientHeight);
+  await fullTitle.click();
+  await expect(fullTitle).toHaveAttribute("aria-expanded", "true");
+  expect(await title.evaluate((node) => node.clientHeight)).toBeGreaterThan(folded);
+  await fullTitle.click();
+  await expect(latest).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(latest).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("button", { name: "Copy link" })).toBeInViewport();
+  const height = await log.evaluate((node) => node.clientHeight);
+  await page.getByRole("button", { name: "Expand captions" }).click();
+  await expect(page.getByRole("complementary")).toBeHidden();
+  await expect(page.getByRole("button", { name: "Pause" })).toBeInViewport();
+  expect(await log.evaluate((node) => node.clientHeight)).toBeGreaterThan(height);
+  await expect(latest).toBeInViewport({ ratio: 1 });
+  const qr = page.getByRole("button", { name: "Show QR code" });
+  await qr.click();
+  await expect(page.getByRole("dialog").getByRole("img", { name: "Scan to join" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(qr).toBeFocused();
+  await expect(page.getByRole("complementary")).toBeHidden();
+  const earlier = log.getByText(captions[9].en);
+  await earlier.evaluate((p) => p.scrollIntoView({ block: "start" }));
+  const jump = page.getByRole("button", { name: "Jump to latest" });
+  await expect(jump).toBeVisible();
+  await page.getByRole("button", { name: "Restore layout" }).click();
+  await expect(earlier).toBeInViewport();
+  await page.setViewportSize({ width: 1200, height: 760 });
+  await expect(earlier).toBeInViewport();
+  await jump.click();
+  await expect(log).toBeFocused();
+  await expect(latest).toBeInViewport({ ratio: 1 });
+  const desktopHeight = await log.evaluate((node) => node.clientHeight);
+  await page.getByRole("button", { name: "Expand captions" }).click();
+  expect(await log.evaluate((node) => node.clientHeight)).toBeGreaterThan(desktopHeight);
+  await expect(page.getByText("1 listener", { exact: true })).toBeInViewport();
+  await expect(latest).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 667, height: 375 });
+  await expect(qr).toBeInViewport({ ratio: 1 });
+  await expect(latest).toBeInViewport({ ratio: 1 });
+  await page.getByRole("button", { name: "Restore layout" }).click();
+  await expect(page.getByRole("link", { name: "Open listener view" })).toBeInViewport({ ratio: 1 });
+  await expect(latest).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(667);
+});
+
 async function resumeHost(page: Page) {
   let send!: (event: unknown) => void;
   const paused = { ...session, stream: undefined, status: "paused" };

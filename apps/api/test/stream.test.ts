@@ -254,6 +254,7 @@ test("provider and translation outages warn viewers while recording continues an
   expect((await writer.next()).type).toBe("ack");
   const one = await app.grok();
   one.say("one", true, true);
+  await viewer.wait((entry) => entry.type === "caption" && entry.caption.translationFailed === true);
   await viewer.wait((entry) => entry.type === "status" && entry.warning === "translation");
   one.fail();
   await viewer.wait((entry) => entry.type === "status" && entry.warning === "transcription");
@@ -264,7 +265,14 @@ test("provider and translation outages warn viewers while recording continues an
   await viewer.wait(
     (entry) => entry.type === "caption" && entry.caption.id === 2 && entry.caption.es === "dos",
   );
-  expect(await app.viewer().next()).not.toHaveProperty("warning");
+  const recovered = await app.viewer().next();
+  expect(recovered).not.toHaveProperty("warning");
+  expect(recovered).toMatchObject({
+    captions: [
+      { id: 1, translationFailed: true },
+      { id: 2, es: "dos" },
+    ],
+  });
 });
 
 test("finish waits for queued writes, provider readiness and final source persistence", async () => {
@@ -549,7 +557,10 @@ test("a streamed translation reaches a listener before completion and only the f
   await viewer.wait((e) => e.type === "caption" && e.caption.translationDraft === "Otra");
   streams[1]!.close();
   const withdrawn = await viewer.wait((e) => e.type === "caption");
-  expect(withdrawn).toEqual({ type: "caption", caption: { id: 2, en: "Another sentence.", es: "" } });
+  expect(withdrawn).toEqual({
+    type: "caption",
+    caption: { id: 2, en: "Another sentence.", es: "", translationFailed: true },
+  });
   await viewer.wait((e) => e.type === "status" && e.warning === "translation");
   expect((await talk())?.captions.map((line) => line.es)).toEqual(["Buenos días a todos.", ""]);
 });
@@ -575,6 +586,43 @@ test("a revised number in a stitched final keeps the new words without repeating
   expect(talk?.captions.map((line) => line.en)).toEqual(["There were twenty.", "We left."]);
 });
 
+test("drafts keep advancing during a stalled source write and commits retain the latest remainder", async () => {
+  const app = await fixture();
+  const viewer = app.viewer();
+  const writer = await app.writer();
+  await writer.next();
+  writer.socket.send(frame(0, 0, 1));
+  await writer.next();
+  const grok = await app.grok();
+  const save = app.store.saveCaption;
+  const blocked = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  app.store.saveCaption = async (...args) => {
+    blocked.resolve();
+    await release.promise;
+    return save(...args);
+  };
+  grok.say("First.", true, true);
+  await blocked.promise;
+  try {
+    grok.say("Second.", true, true);
+    grok.say("Now we");
+    grok.say("Now we continue");
+    const draft = "First. Second. Now we continue";
+    await viewer.wait((e) => e.type === "status" && e.draft === draft);
+    expect(await app.viewer().next()).toMatchObject({ captions: [], draft });
+  } finally {
+    release.resolve();
+  }
+  const nextSource = () => viewer.wait((e) => e.type === "caption" && e.caption.es === "");
+  expect(await nextSource()).toMatchObject({
+    caption: { id: 1, en: "First." },
+    draft: "Second. Now we continue",
+  });
+  expect(await nextSource()).toMatchObject({ caption: { id: 2, en: "Second." }, draft: "Now we continue" });
+  expect(await app.viewer().next()).toMatchObject({ draft: "Now we continue" });
+});
+
 test("a listener joining while the last source write is stalled still sees the draft", async () => {
   const app = await fixture();
   const viewer = app.viewer();
@@ -596,7 +644,8 @@ test("a listener joining while the last source write is stalled still sees the d
   writer.socket.send(JSON.stringify({ type: "finish" }));
   await blocked.promise;
   try {
-    expect(await app.viewer().next()).toMatchObject({ draft: "Final words" });
+    expect(await app.viewer().next()).toMatchObject({ draft: "Final words.", captions: [] });
+    expect(await viewer.wait((e) => e.type === "status")).toMatchObject({ draft: "Final words." });
   } finally {
     release.resolve();
   }

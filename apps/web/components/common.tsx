@@ -1,5 +1,5 @@
 import { Check, ChevronDown, Globe, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { languages, type Language, type LanguagePair } from "@angel/protocol";
 
 const interfaceLanguages: Language[] = ["en", "es"];
@@ -22,12 +22,19 @@ export function useLanguage(initial: Language, pair?: LanguagePair) {
   return [language, choose] as const;
 }
 
-export function Brand() {
-  return (
-    <a href="/" className="brand">
+export function Brand({ linked = true }: { linked?: boolean }) {
+  const mark = (
+    <>
       <img alt="" width="62" height="62" src="/moroni.webp" />
       Recording Angel
+    </>
+  );
+  return linked ? (
+    <a href="/" className="brand">
+      {mark}
     </a>
+  ) : (
+    <span className="brand">{mark}</span>
   );
 }
 
@@ -87,19 +94,22 @@ export function Modal({
   close,
   es,
   wide = false,
+  initialFocus,
 }: {
   title: string;
   children: React.ReactNode;
   close: () => void;
   es: boolean;
   wide?: boolean;
+  initialFocus?: React.RefObject<HTMLElement | null>;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = dialog.current;
+    if (initialFocus?.current) initialFocus.current.autofocus = true;
     element?.showModal();
     return () => element?.close();
-  }, []);
+  }, [initialFocus]);
   return (
     <dialog
       className={wide ? "wide" : ""}

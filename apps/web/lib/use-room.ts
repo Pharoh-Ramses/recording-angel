@@ -87,7 +87,8 @@ export function useRoom(code: string, host = false) {
           setRoom(message);
           if (message.session.status === "ended") stopped = true;
         } else {
-          const received = motion.matches ? undefined : performance.now();
+          // The recorder monitors the actual stream. Only pace words for listeners.
+          const received = host || motion.matches ? undefined : performance.now();
           if (message.type === "status" && message.status === "ended") stopped = true;
           setRoom((current) => {
             if (!current) return;

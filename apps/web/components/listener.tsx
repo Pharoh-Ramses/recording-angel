@@ -95,7 +95,11 @@ export function Listener({ code }: { code: string }) {
             </button>
           </div>
         </div>
-        <Captions {...{ room, language, both, size }} paused={status === "paused"} />
+        <Captions
+          {...{ room, language, both, size }}
+          paused={status === "paused"}
+          online={connection === "online"}
+        />
         <footer>
           {ended ? (
             <a href={room.session.demo ? "/" : "/library"}>

@@ -80,6 +80,10 @@ export async function createRooms(mode: Mode, now: () => number) {
   if (!mode.demo) {
     if (!mode.formatPost) await mode.store.disableFormatting();
     for (const stored of await mode.store.load(now())) {
+      // In-flight translation jobs do not survive an API restart.
+      for (const line of stored.captions) {
+        if (line[stored.session.target] === "") line.translationFailed = true;
+      }
       rooms.set(stored.session.code, runtimeRoom(stored));
     }
   }
@@ -124,7 +128,7 @@ export async function createRooms(mode: Mode, now: () => number) {
     store: Store,
     phase: AbortSignal,
     text: Omit<Caption, "id"> | null,
-    draft?: string,
+    remainingDraft?: () => string | undefined,
   ) {
     assertLive(room, phase);
     const expiresAt = expireAt(room.session, now());
@@ -134,7 +138,7 @@ export async function createRooms(mode: Mode, now: () => number) {
         throw new HttpError(409, "Session is no longer live.");
       }
     });
-    if (caption) addCaption(room, caption, draft);
+    if (caption) addCaption(room, caption, remainingDraft?.());
     return caption;
   }
 
@@ -145,6 +149,11 @@ export async function createRooms(mode: Mode, now: () => number) {
 
     function translate(caption: Caption, context: string) {
       function missed() {
+        if (room.captions.includes(caption)) {
+          delete caption.translationDraft;
+          caption.translationFailed = true;
+          publish(room, { type: "caption", caption });
+        }
         room.translationGap = Math.max(room.translationGap, caption.id);
         updateWarning(room);
       }
@@ -155,7 +164,7 @@ export async function createRooms(mode: Mode, now: () => number) {
           const timeout = AbortSignal.any([signal, AbortSignal.timeout(12_000)]);
           const result = await options.translate(caption[source]!, room.session, timeout, context, (text) => {
             if (phase.aborted || timeout.aborted || !room.captions.includes(caption)) return;
-            caption.translationDraft = text;
+            caption.translationDraft = text || undefined;
             publish(room, { type: "caption", caption });
           });
           timeout.throwIfAborted();
@@ -168,10 +177,6 @@ export async function createRooms(mode: Mode, now: () => number) {
           updateWarning(room);
         } catch (error) {
           if (!signal.aborted) {
-            if (caption.translationDraft && room.captions.includes(caption)) {
-              delete caption.translationDraft;
-              publish(room, { type: "caption", caption });
-            }
             console.warn("Live translation failed", code, caption.id, failureReason(error));
             missed();
           }
@@ -179,14 +184,25 @@ export async function createRooms(mode: Mode, now: () => number) {
       });
     }
 
+    // Drafts needn't wait behind disk writes. Include unsaved phrases until
+    // their caption event replaces them with the most recent remainder.
+    const saving: string[] = [];
+    const space = source === "ja" || source === "zh" ? "" : " ";
+    let interim = "";
+    function draft(skip = 0) {
+      if (!room.speech) return;
+      return [...saving.slice(skip), interim].filter(Boolean).join(space) || undefined;
+    }
+    function preview(text: string) {
+      interim = text;
+      const next = draft();
+      if (!phase.aborted && next !== room.activity.draft) {
+        activity(room, { draft: next, transcribing: !!next });
+      }
+    }
+
     return grokStream(options, source, {
-      draft(text) {
-        void queue(room, "mutations", async () => {
-          if (!phase.aborted && text !== (room.activity.draft ?? "")) {
-            activity(room, { draft: text || undefined, transcribing: !!text });
-          }
-        });
-      },
+      draft: preview,
       warning(failed) {
         if (failed && room.activity.warning !== "transcription") {
           console.warn("Live speech stream interrupted", code);
@@ -196,23 +212,23 @@ export async function createRooms(mode: Mode, now: () => number) {
       commit(text, remainder) {
         if (room.pendingAudio >= MAX_PENDING_AUDIO) return updateWarning(room, true);
         room.pendingAudio++;
+        saving.push(text);
+        preview(remainder);
         void queue(room, "mutations", async () => {
           try {
             const context = captionBody(room.captions.slice(-3), source, () => false).slice(-600);
-            const caption = await saveCaption(
-              room,
-              store,
-              phase,
-              { [source]: text, [target]: "" },
-              remainder || undefined,
+            const caption = await saveCaption(room, store, phase, { [source]: text, [target]: "" }, () =>
+              draft(1),
             );
             if (caption && !phase.aborted) translate(caption, context);
           } catch {
             if (!phase.aborted) {
-              activity(room, { draft: remainder || undefined, transcribing: !!remainder });
+              const remaining = draft(1);
+              activity(room, { draft: remaining, transcribing: !!remaining });
               updateWarning(room, true);
             }
           } finally {
+            saving.shift();
             room.pendingAudio--;
           }
         });

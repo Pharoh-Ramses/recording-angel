@@ -104,7 +104,9 @@ The [Railway Free plan](https://docs.railway.com/pricing/free-plan) puts idle se
 
 The host sends mono 16 kHz audio to the API over an authenticated WebSocket. Recording includes silence and quiet speech. **Pause** stops the microphone. **Resume** continues the same recording. The browser holds up to 15 seconds of unacknowledged audio in memory. On reconnect it resumes at the last byte the API saved. Closing the tab, a long outage or an interrupted microphone can still cause gaps.
 
-Each room has one live Grok speech stream. Source drafts appear as the speaker talks. The API gives an unfinished confirmed chunk up to 650 ms to join the next phrase. It saves confirmed speech and streams the translation back in place as words become available. If translation fails, the preview disappears and the original stays visible in the source language. Only completed translations are saved.
+The web recorder shows the spoken language on the left and the translation on the right. The columns scroll together. Each phrase keeps its own row, even if a later translation finishes first. A blue caret marks the current draft. **Expand captions** gives both languages more room.
+
+Each room has one live Grok speech stream. The recorder displays each draft as soon as it arrives. The API gives an unfinished confirmed chunk up to 650 ms to join the next phrase. It saves confirmed speech and streams the translation into that row. If a longer phrase comes back unchanged or unusually short, the API retries it once without the previous context. This can incur an extra translation charge. If translation fails, the recorder marks the gap beside the original. Only completed translations are saved.
 
 Scroll up to read earlier lines and select **Jump to latest** to follow the speaker again. Reduced motion skips word pacing and scroll animation. If live recognition fails, the API can still save audio for the second pass. Listeners who reconnect receive up to 50 recent captions, including active previews and the current draft.
 

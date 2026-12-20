@@ -120,3 +120,88 @@ test("Grok handles split UTF-8 and SSE frames, respects the final text and rejec
     await server.stop(true);
   }
 });
+
+test("live translation keeps every text part when the provider splits a response", async () => {
+  let output: object[] | undefined;
+  const server = Bun.serve({
+    port: 0,
+    fetch() {
+      const events = [
+        { type: "response.output_text.delta", delta: "Hoy nos " },
+        { type: "response.output_text.done", text: "Hoy nos" },
+        { type: "response.output_text.delta", delta: " reunimos." },
+        { type: "response.output_text.done", text: " reunimos." },
+        { type: "response.completed", response: { status: "completed", output } },
+      ];
+      return new Response(events.map((event) => "data: " + JSON.stringify(event) + "\n\n").join(""), {
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    },
+  });
+  try {
+    const run = grokTranslator("test", server.url.origin);
+    const translate = () =>
+      run("Today we meet.", { source: "en", target: "es" }, new AbortController().signal);
+    expect(await translate()).toBe("Hoy nos reunimos.");
+    output = [
+      { type: "reasoning", content: [{ type: "output_text", text: "hidden" }] },
+      {
+        type: "message",
+        content: [
+          { type: "output_text", text: "Hoy" },
+          { type: "output_text", text: " nos reunimos" },
+        ],
+      },
+      { type: "message", content: [{ type: "output_text", text: " aquí." }] },
+    ];
+    expect(await translate()).toBe("Hoy nos reunimos aquí.");
+  } finally {
+    await server.stop(true);
+  }
+});
+
+test("a copied or severely shortened live caption gets one context-free retry", async () => {
+  const requests: { input: string; store: boolean }[] = [];
+  const responses: string[] = [];
+  const server = Bun.serve({
+    port: 0,
+    async fetch(request) {
+      requests.push(await request.json());
+      const text = responses.shift();
+      const events = [
+        { type: "response.output_text.delta", delta: text },
+        { type: "response.completed", response: { status: "completed" } },
+      ];
+      return new Response(events.map((event) => "data: " + JSON.stringify(event) + "\n\n").join(""), {
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    },
+  });
+  try {
+    const run = grokTranslator("test", server.url.origin);
+    const previews: string[] = [];
+    const translate = (text: string) =>
+      run(text, { source: "en", target: "es" }, new AbortController().signal, "Prior words", (value) =>
+        previews.push(value),
+      );
+    const source = "A few weeks ago, my brother and I";
+    responses.push(source, "Hace unas semanas, mi hermano y yo");
+    expect(await translate(source)).toBe("Hace unas semanas, mi hermano y yo");
+    expect(previews).toEqual([]);
+    expect(requests[1]).toMatchObject({ input: source, store: false });
+    responses.push("de vez en cuando", "De vez en cuando venían a visitar la biblioteca con sus hijos.");
+    expect(
+      await translate("From time to time they came to visit the library with their children."),
+    ).toContain("con sus hijos");
+    expect(previews).toEqual(["de vez en", ""]);
+    responses.push("actual", "actual");
+    await expect(translate("We remember how patiently she")).rejects.toThrow("incomplete translation");
+    expect(requests).toHaveLength(6);
+    responses.push("Santa María", "2026");
+    expect(await translate("Santa María")).toBe("Santa María");
+    expect(await translate("2026")).toBe("2026");
+    expect(requests).toHaveLength(8);
+  } finally {
+    await server.stop(true);
+  }
+});
