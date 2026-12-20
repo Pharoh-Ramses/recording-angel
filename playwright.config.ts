@@ -1,7 +1,12 @@
-import { defineConfig } from "@playwright/test";
+import { existsSync } from "node:fs";
+import { chromium, defineConfig } from "@playwright/test";
 
 const reuseExistingServer = process.env.REUSE_DEMO === "true";
 const deployedDemo = process.env.DEMO_URL;
+const systemChromium = "/usr/bin/chromium";
+const executablePath =
+  process.env.CHROMIUM_PATH ||
+  (!existsSync(chromium.executablePath()) && existsSync(systemChromium) ? systemChromium : undefined);
 
 export default defineConfig({
   testDir: "./tests",
@@ -10,7 +15,7 @@ export default defineConfig({
   use: {
     baseURL: deployedDemo ?? "http://localhost:3000",
     launchOptions: {
-      executablePath: process.env.CHROMIUM_PATH,
+      executablePath,
       args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
     },
   },

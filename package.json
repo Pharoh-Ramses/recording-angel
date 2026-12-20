@@ -12,6 +12,7 @@
     "build": "turbo run build",
     "start": "turbo run start",
     "typecheck": "turbo run typecheck && tsc",
+    "check:streaming": "bun test ./apps/api/test/stream.test.ts ./apps/api/test/translator.test.ts ./apps/web/lib/caption-stream.test.ts && playwright test tests/streaming.spec.ts",
     "test": "turbo run test",
     "test:tear": "bun run --cwd apps/api test:tear",
     "test:e2e": "playwright test"

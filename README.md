@@ -4,6 +4,8 @@ Share live meeting captions with one link, a QR code or an eight-character code.
 
 Choose any two of Arabic, Chinese, English, French, German, Hindi, Italian, Japanese, Korean, Portuguese, Spanish and Vietnamese. Listener controls follow the selected caption language. The home screen, host tools and dashboard are available in English and Spanish.
 
+The [React Native listener](apps/mobile/README.md) joins live meetings and opens shared transcripts. To try the mobile rehearsal with Expo Go, install dependencies at the repository root and run `bun run --cwd apps/mobile demo`. The Expo demo uses its own API on port 3811 and Metro on port 8086. Use the web app to host a microphone session.
+
 ## Try a rehearsal
 
 Install Bun 1.4.5 and Node.js 22.13 or newer. Run these commands at the repository root.
@@ -102,7 +104,9 @@ The [Railway Free plan](https://docs.railway.com/pricing/free-plan) puts idle se
 
 The host sends mono 16 kHz audio to the API over an authenticated WebSocket. Recording includes silence and quiet speech. **Pause** stops the microphone. **Resume** continues the same recording. The browser holds up to 15 seconds of unacknowledged audio in memory. On reconnect it resumes at the last byte the API saved. Closing the tab, a long outage or an interrupted microphone can still cause gaps.
 
-Each room has one live Grok stream. The API broadcasts provisional words as they arrive. It gives an unfinished phrase up to five extra seconds for the next chunk, then saves the source before asking Grok 4.3 for a translation. Each translation appears word by word in its original position. Scroll up to read earlier lines and select **Jump to latest** to follow the speaker again. Readers who prefer reduced motion see each translation in full. If live recognition fails, the API can still save audio for the second pass. Listeners who reconnect receive up to 50 recent captions and the current draft.
+Each room has one live Grok speech stream. Source drafts appear as the speaker talks. The API gives an unfinished confirmed chunk up to 650 ms to join the next phrase. It saves confirmed speech and streams the translation back in place as words become available. If translation fails, the preview disappears and the original stays visible in the source language. Only completed translations are saved.
+
+Scroll up to read earlier lines and select **Jump to latest** to follow the speaker again. Reduced motion skips word pacing and scroll animation. If live recognition fails, the API can still save audio for the second pass. Listeners who reconnect receive up to 50 recent captions, including active previews and the current draft.
 
 For older clip sessions, keep `GROQ_API_KEY` on the API. With only this key configured, new sessions also use the previous [Groq Whisper](https://console.groq.com/docs/speech-to-text) clip workflow. This mode skips silence, uses Groq for translation, waits for bilingual caption pairs and stores no audio. It does not run a second pass. Older sessions continue in their original mode.
 
@@ -111,6 +115,8 @@ Sessions expire after 20 minutes without audio or a status change, or after thre
 Each host can have three active sessions. Each started ten seconds of recorded audio, including silence, counts as one unit. A legacy clip also counts as one unit. The API allows 1,800 units per host per UTC day and 12,000 across the service. Translation, the second transcription pass and formatting incur additional charges. Set a separate budget with each provider.
 
 ## Verify changes
+
+For live text and translation changes, run `bun run check:streaming` after installing Chromium. It measures delivery through the local API and checks rendering, corrections, reconnects and scroll position in the browser. See [Verifying live captions](docs/streaming.md) for the timing limits, research and a rehearsal checklist.
 
 ```sh
 bun run typecheck

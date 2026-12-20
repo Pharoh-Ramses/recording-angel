@@ -102,20 +102,22 @@ const activity = {
   draft: z.string().optional(),
   warning: z.enum(["transcription", "translation"]).optional(),
 };
+// Previews travel only over the live socket. Transcript schemas strip them.
+const liveCaption = caption.safeExtend({ translationDraft: z.string().max(2000).optional() });
 export const event = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("snapshot"),
     session,
-    captions: z.array(caption),
+    captions: z.array(liveCaption),
     listeners: z.number(),
     ...activity,
   }),
-  z.object({ type: z.literal("caption"), caption }),
+  z.object({ type: z.literal("caption"), caption: liveCaption, draft: z.string().optional() }),
   z.object({ type: z.literal("status"), status, ...activity }),
   z.object({ type: z.literal("listeners"), listeners: z.number() }),
 ]);
 export type Session = z.infer<typeof session>;
-export type Caption = z.infer<typeof caption>;
+export type Caption = z.infer<typeof liveCaption>;
 export type SessionEvent = z.infer<typeof event>;
 
 export const recordingCommand = z.discriminatedUnion("type", [
