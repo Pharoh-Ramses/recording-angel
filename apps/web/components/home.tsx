@@ -186,6 +186,10 @@ export function Home(access: Access) {
             {joinLabel}
           </button>
         </div>
+        <div className="policy-links">
+          <a href="/privacy">{es ? "Política de privacidad" : "Privacy policy"}</a>
+          <a href="/terms">{es ? "Términos de servicio" : "Terms of service"}</a>
+        </div>
       </main>
       {dialog === "join" && <Join {...{ es, close }} title={joinLabel} />}
       {dialog === "help" && (

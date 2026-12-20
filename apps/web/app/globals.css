@@ -274,6 +274,54 @@ summary::-webkit-details-marker {
   gap: 15px;
   margin-top: clamp(24px, 4.3svh, 45px);
 }
+.policy-links {
+  margin-top: 12px;
+  font-size: 14px;
+  color: var(--blue);
+}
+.policy-links a {
+  display: inline-block;
+  padding-block: 10px;
+  margin-right: 20px;
+}
+.policy-links a:last-child {
+  margin-right: 0;
+}
+.policy-links a:hover,
+.policy a {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.policy {
+  width: min(68ch, 89vw);
+  margin: clamp(24px, 5vh, 64px) auto 72px;
+  font-size: clamp(16px, 1.3vw, 18px);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.policy h1 {
+  font: 500 clamp(40px, 6vw, 68px)/1.05 var(--serif);
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+.policy h2 {
+  margin: 1.4em 0 0.3em;
+  font: 570 clamp(26px, 3vw, 32px)/1.15 var(--serif);
+  letter-spacing: -0.02em;
+}
+.policy p {
+  margin-top: 0.75em;
+}
+.policy time {
+  color: var(--muted);
+  font-size: 0.875em;
+}
+.policy a {
+  color: var(--blue);
+}
+.policy a:hover {
+  color: var(--ink);
+}
 dialog {
   padding: 0;
   border: none;
