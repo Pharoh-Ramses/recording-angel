@@ -4,7 +4,7 @@ Share live meeting captions with one link, a QR code or an eight-character code.
 
 Choose any two of Arabic, Chinese, English, French, German, Hindi, Italian, Japanese, Korean, Portuguese, Spanish and Vietnamese. Listener controls follow the selected caption language. The home screen, host tools and dashboard are available in English and Spanish.
 
-The [React Native listener](apps/mobile/README.md) joins live meetings and opens shared transcripts. To try the mobile rehearsal with Expo Go, install dependencies at the repository root and run `bun run --cwd apps/mobile demo`. The Expo demo uses its own API on port 3811 and Metro on port 8086. Use the web app to host a microphone session.
+The [React Native listener](apps/mobile/README.md) joins live meetings and opens shared transcripts. [Install the Android APK](apps/mobile/README.md#install-on-android) from GitHub Actions, or try the mobile rehearsal with Expo Go. For the rehearsal, install dependencies at the repository root and run `bun run --cwd apps/mobile demo`. The Expo demo uses its own API on port 3811 and Metro on port 8086. Use the web app to host a microphone session.
 
 ## Try a rehearsal
 
@@ -92,7 +92,7 @@ The pilot uses a dynamic Railway Website named `recording-angel-org` for [record
 
 Mount a persistent volume at `/data` on the API. Its container defaults to `TURSO_DATABASE_URL=file:/data/angel.db`. The container stores temporary audio in `/data/.recordings`. Keep the volume even with hosted Turso. Use a single API replica and keep the cleanup process running. Deploy the API and web app together so hosts see the recording notice before they start.
 
-Every push to `main`, including a merged pull request, starts [Deploy to Railway](.github/workflows/deploy.yml). Merge between meetings because restarting the API disconnects listeners and interrupts uploads. GitHub Actions runs type checks and tests, deploys the API, checks `/health`, then deploys the web app and checks `/library`. Both services build from the repository root. Rebuild the web service whenever a `NEXT_PUBLIC_` variable changes.
+Every push to `main`, including a merged pull request, starts the [deployment workflow](.github/workflows/deploy.yml). Merge between meetings because restarting the API disconnects listeners and interrupts uploads. After type checks and tests, GitHub Actions builds the Android APK alongside the Railway deployment. The deployment job deploys the API, checks `/health`, then deploys the web app and checks `/library`. Both services build from the repository root. Rebuild the web service whenever a `NEXT_PUBLIC_` variable changes.
 
 Restrict the GitHub `production` environment to the `main` branch. Store a Railway project token scoped to this project's production environment there as `RAILWAY_TOKEN`. Keep application secrets in Railway. Leave Railway's GitHub autodeploys off to avoid duplicate releases. To retry a failed deployment, rerun the workflow for the latest commit on `main`.
 

@@ -2,6 +2,16 @@
 
 This React Native client lets listeners join a live meeting without signing in and open shared transcripts. Use the web app to host real audio, sign in, save meetings or edit transcripts.
 
+## Install on Android
+
+1. Sign in to GitHub and open [the workflow runs](https://github.com/Pharoh-Ramses/recording-angel/actions/workflows/deploy.yml). Choose the latest run on `main` with a successful **Build signed Android APK** job.
+2. Under **Artifacts**, download `Recording-Angel-<run number>.apk`. Open the file on your Android device and tap **Install**. If prompted, allow your browser or file manager to install this app.
+3. Open Recording Angel and enter a meeting code or scan the host’s QR code. This build uses the live service and runs without Expo Go.
+
+Each verified push to `main` builds an APK. To build one without restarting Railway, choose **Run workflow** on `main`. The workflow run number is the Android version code, so newer runs can update earlier installations.
+
+The `android-signing` GitHub environment is restricted to the `main` branch. Its `ANDROID_KEYSTORE_BASE64` secret holds the base64-encoded PKCS#12 keystore (alias `recording-angel`), and `ANDROID_KEYSTORE_PASSWORD` unlocks it. Keep a private backup of both to sign future updates.
+
 ## Rehearse locally
 
 Use the repository’s Bun version and Node 22.13+ or 24.3+. From the repository root, run

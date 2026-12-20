@@ -1,15 +1,12 @@
-name: Deploy to Railway
+name: Deploy to Railway and build Android APK
 
 on:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
-
-concurrency:
-  group: railway-production
-  cancel-in-progress: false
 
 jobs:
   verify:
@@ -27,7 +24,11 @@ jobs:
       - run: bun run test
 
   deploy:
+    if: github.event_name == 'push'
     needs: verify
+    concurrency:
+      group: railway-production
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment:
@@ -60,3 +61,73 @@ jobs:
           check_url https://recording-angel-api-production.up.railway.app/health | jq -e '.ok == true'
           deploy_service recording-angel-org
           check_url https://recordingangel.org/library | grep -F 'class="workspace archive"' > /dev/null
+
+  apk:
+    name: Build signed Android APK
+    if: github.ref == 'refs/heads/main'
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment:
+      name: android-signing
+      url: ${{ steps.upload.outputs.artifact-url }}
+    env:
+      EXPO_NO_TELEMETRY: "1"
+      APK_NAME: Recording-Angel-${{ github.run_number }}.apk
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+          cache-dependency-path: bun.lock
+      - run: bun install --frozen-lockfile
+      - name: Generate the Android project
+        working-directory: apps/mobile
+        run: |
+          jq --argjson build "$GITHUB_RUN_NUMBER" '.expo.android.versionCode = $build' app.json > app-ci.json
+          mv app-ci.json app.json
+          bun run expo prebuild --platform android --no-install
+      - name: Build standalone listener for all Android architectures
+        working-directory: apps/mobile/android
+        env:
+          NODE_ENV: production
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.1.12297006" "cmake;3.22.1"
+          ./gradlew :app:assembleRelease --no-daemon --max-workers=3 \
+            -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g" -Pexpo.useLegacyPackaging=true
+      - name: Replace Expo's development signature and verify the APK
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          : "${KEYSTORE_BASE64:?Missing Android keystore}" "${KEYSTORE_PASSWORD:?Missing keystore password}"
+          store=$(mktemp "$RUNNER_TEMP/listener.XXXXXX")
+          trap 'rm -f "$store"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$store"
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          apk="$RUNNER_TEMP/$APK_NAME"
+          "$tools/apksigner" sign --ks "$store" --ks-key-alias recording-angel \
+            --ks-pass env:KEYSTORE_PASSWORD --v4-signing-enabled false --out "$apk" \
+            apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+          "$tools/apksigner" verify --verbose --print-certs "$apk"
+          "$tools/zipalign" -c -P 16 4 "$apk"
+      - name: Upload installable APK
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.APK_NAME }}
+          path: ${{ runner.temp }}/${{ env.APK_NAME }}
+          archive: false
+          overwrite: true
+          if-no-files-found: error
