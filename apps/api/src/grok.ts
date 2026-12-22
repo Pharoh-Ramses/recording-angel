@@ -36,7 +36,16 @@ function normalized(text: string) {
 
 type Word = { text: string; start: number; end: number };
 
-function phrases(language: Language, speech: Speech) {
+// A visible continuation is evidence that waiting might buy more context.
+// A short sentence on its own ("Amen.") needs no extra delay.
+export function needsContinuation(text: string, remainder: string) {
+  if (/[.!?]["”’']?$/u.test(text) || !/[\p{L}\p{N}]/u.test(remainder)) return false;
+  return (
+    text.split(/\s+/u).length <= 3 || (/\b\p{Lu}\p{L}+$/u.test(text) && /^(?:\p{Lu}|of\b)/u.test(remainder))
+  );
+}
+
+function phrases(language: Language, speech: Speech, target?: Language) {
   const space = language === "zh" || language === "ja" ? "" : " ";
   let locked = "";
   let interim = "";
@@ -85,7 +94,13 @@ function phrases(language: Language, speech: Speech) {
       display();
       // Allow a nearby utterance final to supply punctuation and complete the
       // thought, without waiting for another multi-second chunk of speech.
-      timer = setTimeout(flush, 650);
+      timer = setTimeout(() => {
+        // Keep showing the English draft. A second locked chunk or an
+        // utterance final still flushes immediately, without restarting this wait.
+        if (language === "en" && target === "es" && needsContinuation(locked, interim)) {
+          timer = setTimeout(flush, 1400);
+        } else flush();
+      }, 250);
     },
     end(text: string, words?: Word[], wholeSession = false) {
       interim = "";
@@ -124,7 +139,7 @@ function phrases(language: Language, speech: Speech) {
 }
 
 export function grokStream(
-  options: { key: string; url?: string; keyterms?: string[] },
+  options: { key: string; url?: string; keyterms?: string[]; target?: Language },
   language: Language,
   speech: Speech,
 ) {
@@ -133,7 +148,7 @@ export function grokStream(
   let delay = 250;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const backlog: Uint8Array[] = [];
-  const line = phrases(language, speech);
+  const line = phrases(language, speech, options.target);
   let finish: (() => void) | undefined;
 
   function disconnect() {

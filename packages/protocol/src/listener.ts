@@ -3,15 +3,20 @@ import type { Caption, Language, SessionEvent } from "./index";
 // The API stops publishing updates for captions outside this window.
 export const CAPTION_LIMIT = 50;
 
-// Source captions arrive in order, but two translations can run concurrently.
-// Only the oldest unfinished line can show a preview. Keep just the latest
-// version of each later line until its turn, without holding back the source.
-export function listenerStream() {
+// Prefer in-order translations. If a later line is ready for 900 ms, leave
+// gaps for stragglers and accept their finals in place, without replaying drafts.
+export function listenerStream(release?: (updates: SessionEvent[]) => void) {
   const pending = new Map<number, Caption>();
   let gaps = new Set<number>();
   let target: Language;
   let live = false;
   let latest = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  function cancel() {
+    clearTimeout(timer);
+    timer = undefined;
+  }
 
   function settled(line: Caption) {
     return !!line[target] || line.translationFailed;
@@ -21,11 +26,11 @@ export function listenerStream() {
     return { ...line, [target]: "", translationDraft: undefined };
   }
 
-  function drain(): SessionEvent[] {
+  function drain(through = 0): SessionEvent[] {
     const ready: SessionEvent[] = [];
     for (const caption of pending.values()) {
       if (settled(caption)) ready.push({ type: "caption", caption });
-      else if (!live) gaps.add(caption.id);
+      else if (!live || caption.id < through) gaps.add(caption.id);
       else if (pending.size > CAPTION_LIMIT) {
         ready.push({ type: "caption", caption: { ...sourceOnly(caption), translationFailed: true } });
       } else {
@@ -37,7 +42,7 @@ export function listenerStream() {
     return ready;
   }
 
-  return (message: SessionEvent): SessionEvent[] => {
+  function receive(message: SessionEvent): SessionEvent[] {
     if (message.type === "snapshot") {
       pending.clear();
       // A pause released the translations after these gaps. On reconnect,
@@ -84,5 +89,27 @@ export function listenerStream() {
     pending.set(caption.id, caption);
     if (pending.keys().next().value !== caption.id) return [];
     return settled(caption) ? drain() : [message];
-  };
+  }
+
+  function blocked() {
+    let last = 0;
+    for (const line of pending.values()) {
+      if (line[target] || line.translationDraft) last = line.id;
+    }
+    return last !== pending.keys().next().value ? last : 0;
+  }
+
+  function order(message: SessionEvent) {
+    if (message.type === "snapshot") cancel();
+    const updates = receive(message);
+    if (!release || !live || !blocked()) cancel();
+    else if (timer === undefined) {
+      timer = setTimeout(() => {
+        timer = undefined;
+        release(drain(blocked()));
+      }, 900);
+    }
+    return updates;
+  }
+  return Object.assign(order, { cancel });
 }

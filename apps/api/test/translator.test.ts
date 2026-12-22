@@ -121,6 +121,45 @@ test("Grok handles split UTF-8 and SSE frames, respects the final text and rejec
   }
 });
 
+test("Spanish previews suppress an echoed fragment but keep the speaker's own repetition", async () => {
+  const prior = { source: "the temple doors", translation: "las puertas del templo" };
+  const server = Bun.serve({
+    port: 0,
+    fetch() {
+      const events = [
+        ...["Las puertas ", "del Templo ", "de Salt Lake se abrirán."].map((delta) => ({
+          type: "response.output_text.delta",
+          delta,
+        })),
+        { type: "response.completed", response: { status: "completed" } },
+      ];
+      return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), {
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    },
+  });
+  try {
+    const run = grokTranslator("test", server.url.origin);
+    const previews: string[] = [];
+    const translate = (text: string) =>
+      run(
+        text,
+        { source: "en", target: "es" },
+        new AbortController().signal,
+        prior.source,
+        (value) => previews.push(value),
+        prior,
+      );
+    expect(await translate("of Salt Lake will open.")).toBe("de Salt Lake se abrirán.");
+    expect(previews).toEqual(["de Salt Lake se"]);
+    expect(await translate("the temple doors of Salt Lake will open.")).toBe(
+      "Las puertas del Templo de Salt Lake se abrirán.",
+    );
+  } finally {
+    await server.stop(true);
+  }
+});
+
 test("live translation keeps every text part when the provider splits a response", async () => {
   let output: object[] | undefined;
   const server = Bun.serve({

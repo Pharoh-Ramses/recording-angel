@@ -27,7 +27,7 @@ export async function openRecording(directory: string, id: string, reserve: () =
       get offset() {
         return offset;
       },
-      async write(frame: Buffer) {
+      async write(frame: Buffer, forward?: (pcm: Buffer) => void) {
         if (writeFailed) throw new Error("Recording stopped");
         try {
           if (
@@ -43,6 +43,8 @@ export async function openRecording(directory: string, id: string, reserve: () =
           if (end > MAX_AUDIO) throw new HttpError(413, "Recording limit reached.");
           if (Math.ceil(end / TEN_SECONDS) > Math.ceil(offset / TEN_SECONDS)) await reserve();
           await file.writeFile(pcm);
+          // Overlap recognition with disk sync, but only acknowledge durable bytes.
+          forward?.(pcm);
           await file.sync();
           offset = end;
           return pcm;
