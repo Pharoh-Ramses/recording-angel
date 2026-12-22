@@ -162,11 +162,19 @@ export async function createRooms(mode: Mode, now: () => number) {
         try {
           if (signal.aborted) return;
           const timeout = AbortSignal.any([signal, AbortSignal.timeout(12_000)]);
-          const result = await options.translate(caption[source]!, room.session, timeout, context, (text) => {
-            if (phase.aborted || timeout.aborted || !room.captions.includes(caption)) return;
-            caption.translationDraft = text || undefined;
-            publish(room, { type: "caption", caption });
-          });
+          const prior = room.captions.find((line) => line.id === caption.id - 1);
+          const result = await options.translate(
+            caption[source]!,
+            room.session,
+            timeout,
+            context,
+            (text) => {
+              if (phase.aborted || timeout.aborted || !room.captions.includes(caption)) return;
+              caption.translationDraft = text || undefined;
+              publish(room, { type: "caption", caption });
+            },
+            prior?.[target] ? { source: prior[source]!, translation: prior[target] } : undefined,
+          );
           timeout.throwIfAborted();
           await store.translateCaption(code, caption.id, result);
           if (signal.aborted || !room.captions.includes(caption)) return;
@@ -201,7 +209,7 @@ export async function createRooms(mode: Mode, now: () => number) {
       }
     }
 
-    return grokStream(options, source, {
+    return grokStream({ ...options, target }, source, {
       draft: preview,
       warning(failed) {
         if (failed && room.activity.warning !== "transcription") {
@@ -575,11 +583,11 @@ export async function createRooms(mode: Mode, now: () => number) {
         write(frame: Buffer) {
           return queue(room, "mutations", async () => {
             assertLive(room, phase);
-            const pcm = await file.write(frame);
-            if (!phase.aborted) {
+            await file.write(frame, (pcm) => {
+              if (phase.aborted) return;
               room.speech ??= liveSpeech(room, store, streaming);
               room.speech.send(pcm);
-            }
+            });
             return file.offset;
           });
         },
@@ -678,7 +686,7 @@ function runtimeRoom(stored: StoredRoom): Room {
 }
 
 // Context comes from confirmed source captions, so a slow request needn't block the next one.
-function translationQueue() {
+export function translationQueue() {
   const waiting: (() => Promise<void>)[] = [];
   const active = new Set<Promise<void>>();
   return {
@@ -687,7 +695,7 @@ function translationQueue() {
     },
     push(job: () => Promise<void>) {
       waiting.push(job);
-      if (active.size >= 2) return;
+      if (active.size >= 4) return;
       const worker = Promise.resolve().then(async () => {
         try {
           while (waiting.length) await waiting.shift()!();

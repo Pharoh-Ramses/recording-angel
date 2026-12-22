@@ -433,6 +433,22 @@ test("a listener finishes each translation before the next one starts, even when
   await expect(log.locator(".translation.current")).toHaveText("Cantamos juntos");
 });
 
+test("a stalled translation releases later words and still accepts its final in place", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const first = { id: 1, en: "One", es: "" };
+  const second = { id: 2, en: "Two", es: "Dos" };
+  let send!: (event: unknown) => void;
+  await page.routeWebSocket("**/RECORDED/ws", (ws) => {
+    send = (event) => ws.send(JSON.stringify(event));
+    send({ type: "snapshot", session, listeners: 1, captions: [first, second] });
+  });
+  await page.goto("/s/RECORDED");
+  const translations = page.getByRole("log").locator("p[lang=es]");
+  await expect(translations).toHaveText(["Dos"]);
+  send({ type: "caption", caption: { ...first, es: "Uno" } });
+  await expect(translations).toHaveText(["Uno", "Dos"]);
+});
+
 test("a bilingual listener joining mid-translation keeps live speech and skips failed lines", async ({
   page,
 }) => {

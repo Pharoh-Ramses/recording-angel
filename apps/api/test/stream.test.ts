@@ -452,7 +452,7 @@ test("a locked chunk reaches listeners promptly with its remaining draft, even w
   expect(first).toMatchObject({ caption: { en: "We heard the news", es: "" }, draft: "and rejoiced" });
   const elapsed = Math.round(performance.now() - start);
   console.log("Locked chunk to listener (local provider):", elapsed, "ms");
-  expect(elapsed).toBeLessThan(1200);
+  expect(elapsed).toBeLessThan(600);
   expect(await app.viewer().next()).toMatchObject({ draft: "and rejoiced" });
   grok.say("We heard the news and rejoiced.", true, true);
   writer.socket.send(JSON.stringify({ type: "finish" }));
@@ -461,8 +461,47 @@ test("a locked chunk reaches listeners promptly with its remaining draft, even w
   expect(talk?.captions.map((line) => line.en)).toEqual(["We heard the news", "and rejoiced."]);
 });
 
+test("an unfinished name stays visible until the next lock, then translates once", async () => {
+  const calls: string[] = [];
+  const app = await fixture(async (text) => {
+    calls.push(text);
+    return "En la Iglesia de Jesucristo.";
+  });
+  const viewer = app.viewer();
+  const writer = await app.writer();
+  await writer.next();
+  writer.socket.send(frame(0, 0, 1));
+  await writer.next();
+  const full = "In the Church of Jesus Christ.";
+  const grok = await app.grok(full);
+  grok.say(full);
+  grok.say("In the Church of Jesus", true);
+  await viewer.wait((e) => e.type === "status" && e.draft === full);
+  await Bun.sleep(400);
+  expect(await app.viewer().next()).toMatchObject({ captions: [], draft: full });
+  grok.say("Christ.", true);
+  grok.say(full, true, true);
+  writer.socket.send(JSON.stringify({ type: "finish" }));
+  expect(await writer.next()).toMatchObject({ type: "finished" });
+  expect(calls).toEqual([full]);
+});
+
+test("a short fragment with speculative speech still commits if the provider stalls", async () => {
+  const app = await fixture();
+  const viewer = app.viewer();
+  const writer = await app.writer();
+  await writer.next();
+  writer.socket.send(frame(0, 0, 1));
+  await writer.next();
+  const grok = await app.grok();
+  grok.say("We desire to be part of");
+  grok.say("We desire to", true);
+  const line = await viewer.wait((e) => e.type === "caption");
+  expect(line).toMatchObject({ caption: { en: "We desire to" }, draft: "be part of" });
+});
+
 test("a stalled translation cannot block the next one or misplace its preview", async () => {
-  const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  const gates = Array.from({ length: 4 }, () => Promise.withResolvers<void>());
   const started: string[] = [];
   const app = await fixture(async (text, context, preview) => {
     const index = started.push(text) - 1;
@@ -476,21 +515,23 @@ test("a stalled translation cannot block the next one or misplace its preview", 
   writer.socket.send(frame(0, 0, 1));
   await writer.next();
   const grok = await app.grok();
-  for (const text of ["one", "two", "three"]) grok.say(text, true, true);
+  for (const text of ["one", "two", "three", "four", "five"]) grok.say(text, true, true);
   grok.say("still speaking");
   await viewer.wait((e) => e.type === "status" && e.draft === "still speaking");
-  expect(started).toEqual(["one", "two"]);
+  expect(started).toEqual(["one", "two", "three", "four"]);
   gates[1]!.resolve();
-  await viewer.wait((e) => e.type === "caption" && e.caption.es === "translated three");
+  await viewer.wait((e) => e.type === "caption" && e.caption.es === "translated five");
   expect(await app.viewer().next()).toMatchObject({
     draft: "still speaking",
     captions: [
       { id: 1, translationDraft: "preview one", es: "" },
       { id: 2, es: "translated two" },
-      { id: 3, es: "translated three" },
+      { id: 3, translationDraft: "preview three", es: "" },
+      { id: 4, translationDraft: "preview four", es: "" },
+      { id: 5, es: "translated five" },
     ],
   });
-  gates[0]!.resolve();
+  for (const gate of gates) gate.resolve();
   const final = await viewer.wait((e) => e.type === "caption" && e.caption.es === "translated one");
   expect(final).not.toHaveProperty("caption.translationDraft");
 });

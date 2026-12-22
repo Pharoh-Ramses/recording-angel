@@ -73,59 +73,59 @@ export function useRoom(code: string, host = false) {
       setRoom((current) => current && { ...current, reveals: undefined });
     }
     motion.addEventListener("change", resetMotion);
-    const order = host ? undefined : listenerStream();
+    const order = host ? undefined : listenerStream((updates) => updates.forEach(receive));
     let socket: WebSocket;
     let timer: number;
     let attempt = 0;
     let stopped = false;
 
+    function receive(message: SessionEvent) {
+      if (message.type === "snapshot") {
+        attempt = 0;
+        setConnection("online");
+        setRoom(message);
+        if (message.session.status === "ended") stopped = true;
+      } else {
+        // The recorder monitors the actual stream. Only pace words for listeners.
+        const received = host || motion.matches ? undefined : performance.now();
+        if (message.type === "status" && message.status === "ended") stopped = true;
+        setRoom((current) => {
+          if (!current) return;
+          switch (message.type) {
+            case "status":
+              return {
+                ...current,
+                captions: message.status === "live" ? current.captions : clearPreviews(current.captions),
+                reveals:
+                  message.status === "live" && received !== undefined
+                    ? queueWords(
+                        current.reveals,
+                        "draft",
+                        message.draft,
+                        current.draft,
+                        current.session.source,
+                        received,
+                        true,
+                      )
+                    : undefined,
+                transcribing: message.transcribing,
+                draft: message.draft,
+                warning: message.warning,
+                session: { ...current.session, status: message.status },
+              };
+            case "listeners":
+              return { ...current, listeners: message.listeners };
+            case "caption":
+              return addCaption(current, message, received);
+          }
+        });
+      }
+    }
+
     function connect() {
       const url = socketUrl(code, "ws");
       if (host) url.searchParams.set("host", "1");
       socket = new WebSocket(url);
-      function receive(message: SessionEvent) {
-        if (message.type === "snapshot") {
-          attempt = 0;
-          setConnection("online");
-          setRoom(message);
-          if (message.session.status === "ended") stopped = true;
-        } else {
-          // The recorder monitors the actual stream. Only pace words for listeners.
-          const received = host || motion.matches ? undefined : performance.now();
-          if (message.type === "status" && message.status === "ended") stopped = true;
-          setRoom((current) => {
-            if (!current) return;
-            switch (message.type) {
-              case "status":
-                return {
-                  ...current,
-                  captions: message.status === "live" ? current.captions : clearPreviews(current.captions),
-                  reveals:
-                    message.status === "live" && received !== undefined
-                      ? queueWords(
-                          current.reveals,
-                          "draft",
-                          message.draft,
-                          current.draft,
-                          current.session.source,
-                          received,
-                          true,
-                        )
-                      : undefined,
-                  transcribing: message.transcribing,
-                  draft: message.draft,
-                  warning: message.warning,
-                  session: { ...current.session, status: message.status },
-                };
-              case "listeners":
-                return { ...current, listeners: message.listeners };
-              case "caption":
-                return addCaption(current, message, received);
-            }
-          });
-        }
-      }
-
       socket.onmessage = ({ data }) => {
         if (stopped) return;
         const message = event.parse(JSON.parse(data));
@@ -133,6 +133,7 @@ export function useRoom(code: string, host = false) {
         if (stopped) socket.close();
       };
       socket.onclose = ({ code }) => {
+        order?.cancel();
         if (stopped) return;
         if (code === 4404) {
           setConnection("missing");
@@ -156,6 +157,7 @@ export function useRoom(code: string, host = false) {
     connect();
     return () => {
       stopped = true;
+      order?.cancel();
       motion.removeEventListener("change", resetMotion);
       clearTimeout(timer);
       socket.close();

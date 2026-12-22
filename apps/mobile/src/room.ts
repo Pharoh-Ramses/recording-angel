@@ -63,7 +63,12 @@ export function watchRoom(
   publish: (feed: Feed) => void,
   host = false,
 ) {
-  const order = host ? undefined : listenerStream();
+  const order = host
+    ? undefined
+    : listenerStream((updates) => {
+        for (const update of updates) room = updateRoom(room, update);
+        publish({ connection: "online", room });
+      });
   let room: Room | undefined;
   let socket: WebSocket | undefined;
   let timer: ReturnType<typeof setTimeout>;
@@ -71,6 +76,7 @@ export function watchRoom(
   let done = false;
 
   function disconnect() {
+    order?.cancel();
     clearTimeout(timer);
     const old = socket;
     socket = undefined;

@@ -142,6 +142,42 @@ function suspectTranslation(text: string, translated: string, pair: LanguagePair
   return words >= 5 && (copied || wordCount(translated, pair.target) * 3 <= words);
 }
 
+type Previous = { source: string; translation: string };
+
+// Some continuations echo the entire previous Spanish fragment. Only suppress
+// a complete match, never a shared suffix or a repetition in the source.
+export function continuation(text: string, previous?: Previous) {
+  if (
+    !previous ||
+    /[.!?…]["'”’)]*$/u.test(previous.source) ||
+    /[.!?…]["'”’)]*$/u.test(previous.translation)
+  ) {
+    return;
+  }
+  const words = (s: string) => s.toLowerCase().match(/[\p{L}\p{M}\p{N}’']+/gu) ?? [];
+  const prefix = words(previous.translation);
+  if (prefix.length < 3) return;
+  const before = words(previous.source);
+  const after = words(text);
+  if (!before.length || !after.length || before[0] === after[0]) return;
+  for (let i = 1; i <= Math.min(before.length, after.length); i++) {
+    if (before.slice(-i).every((word, j) => word === after[j])) return;
+  }
+  return (value: string, final: boolean) => {
+    const parts = value.matchAll(/[\p{L}\p{M}\p{N}’']+/gu);
+    let end = 0;
+    for (const word of prefix) {
+      const part = parts.next().value;
+      if (!part) return final ? value : "";
+      if (part[0].toLowerCase() !== word) return value;
+      end = part.index + part[0].length;
+    }
+    // A whole-caption repeat may be intentional. Require a new word after it.
+    if (parts.next().done) return final ? value : "";
+    return value.slice(end).trimStart();
+  };
+}
+
 export function grokTranslator(apiKey: string, baseUrl?: string) {
   const complete = grokText(apiKey, baseUrl);
   return async (
@@ -150,7 +186,9 @@ export function grokTranslator(apiKey: string, baseUrl?: string) {
     signal: AbortSignal,
     context?: string,
     onPreview?: (text: string) => void,
+    previous?: Previous,
   ) => {
+    const trim = source === "en" && target === "es" ? continuation(text, previous) : undefined;
     // Tokens can end mid-word. Withhold the open word until the next boundary.
     const words =
       target === "zh" || target === "ja" ? new Intl.Segmenter(target, { granularity: "word" }) : null;
@@ -173,7 +211,8 @@ export function grokTranslator(apiKey: string, baseUrl?: string) {
           if (!onPreview || signal.aborted) return;
           const line = value.trimStart();
           const last = words?.segment(line).containing(line.length - 1);
-          const prefix = (last ? line.slice(0, last.index) : line.replace(/\S+$/u, "")).trimEnd();
+          const completeWords = (last ? line.slice(0, last.index) : line.replace(/\S+$/u, "")).trimEnd();
+          const prefix = trim ? trim(completeWords, false) : completeWords;
           if (prefix.length <= sent || text.startsWith(prefix)) return;
           pending = prefix;
           // Emit the first word immediately, then coalesce bursts for every listener.
@@ -191,7 +230,8 @@ export function grokTranslator(apiKey: string, baseUrl?: string) {
       signal,
     ).finally(() => clearTimeout(timer));
     if (translation.length > 2000) throw new GrokError("live translation", "oversized caption");
-    if (!suspectTranslation(text, translation, { source, target })) return translation;
+    const result = trim ? trim(translation, true) : translation;
+    if (!suspectTranslation(text, result, { source, target })) return result;
 
     // Retry the speech alone once, within the room's original deadline.
     if (sent) onPreview?.("");
